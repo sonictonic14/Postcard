@@ -1,0 +1,6 @@
+{
+  "name": "Postie - Postcards from the Wild",
+  "description": "A digital postcard assistant helping users craft personal postcards, scenic nature art, and commemorative stamps from US wilderness.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

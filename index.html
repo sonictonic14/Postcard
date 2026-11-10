@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Postie - Postcards from the Wild</title>
+    <meta name="description" content="A digital postcard assistant helping users craft personal postcards, scenic nature art, and commemorative stamps from US wilderness." />
+    <meta property="og:title" content="Postie - Postcards from the Wild" />
+    <meta property="og:description" content="A digital postcard assistant helping users craft personal postcards, scenic nature art, and commemorative stamps from US wilderness." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script>
+      // Ignore WebSocket / HMR errors in cloud preview iframe
+      window.addEventListener('unhandledrejection', (event) => {
+        const msg = String(event.reason?.message || event.reason || '');
+        if (msg.includes('WebSocket') || msg.includes('@vite/client')) {
+          event.preventDefault();
+        }
+      });
+      window.addEventListener('error', (event) => {
+        const msg = String(event.message || '');
+        if (msg.includes('WebSocket') || event.filename?.includes('@vite/client')) {
+          event.preventDefault();
+        }
+      });
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+
