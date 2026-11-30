@@ -134,7 +134,7 @@ const POSTIE_RESPONSE_SCHEMA = {
     },
     readyToGenerate: {
       type: Type.BOOLEAN,
-      description: "True ONLY after the user explicitly approves or requests generating the front image and stamp.",
+      description: "True when the user approves the draft/visual ideas OR explicitly asks to generate, create, or draw the postcard image or stamp. When true, always include concise descriptions in draft.frontImagePrompt and draft.stampPrompt.",
     },
   },
   required: ['reply', 'draft', 'sensitive', 'readyToGenerate'],
@@ -157,13 +157,82 @@ function getGeminiClient(): GoogleGenAI {
   });
 }
 
+function sanitizeAndEncodeSvg(rawText: string, width: number, height: number): string | null {
+  const cleaned = rawText
+    .replace(/```(?:svg|xml|html)?/gi, '')
+    .replace(/```/g, '')
+    .trim();
+
+  const svgMatch = cleaned.match(/<svg[\s\S]*?<\/svg>/i);
+  if (!svgMatch) return null;
+
+  let svg = svgMatch[0];
+
+  // Security sanitization: remove scripts, foreignObject, inline event handlers, external refs, and text tags
+  svg = svg
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+    .replace(/<text[\s\S]*?<\/text>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/(?:xlink:)?href\s*=\s*(?:"(?:https?:|javascript:)[^"]*"|'(?:https?:|javascript:)[^']*')/gi, '');
+
+  // Ensure xmlns, width, height, and viewBox are present for reliable <img> and <canvas> rendering
+  svg = svg.replace(/<svg\b([^>]*)>/i, (_full, attrs: string) => {
+    let nextAttrs = attrs;
+    if (!/\bxmlns=/.test(nextAttrs)) {
+      nextAttrs += ' xmlns="http://www.w3.org/2000/svg"';
+    }
+    if (!/\bviewBox=/i.test(nextAttrs)) {
+      nextAttrs += ` viewBox="0 0 ${width} ${height}"`;
+    }
+    if (!/\bwidth=/.test(nextAttrs)) {
+      nextAttrs += ` width="${width}"`;
+    }
+    if (!/\bheight=/.test(nextAttrs)) {
+      nextAttrs += ` height="${height}"`;
+    }
+    return `<svg${nextAttrs}>`;
+  });
+
+  const base64 = Buffer.from(svg, 'utf-8').toString('base64');
+  return `data:image/svg+xml;base64,${base64}`;
+}
+
+function parseFriendlyGeminiError(err: any, fallback: string): string {
+  const rawMsg = err?.message || fallback;
+  let userFriendlyMsg = rawMsg;
+
+  try {
+    const jsonMatch = rawMsg.match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+      const parsedErr = JSON.parse(jsonMatch[0]);
+      if (parsedErr.error?.message) {
+        userFriendlyMsg = parsedErr.error.message;
+      }
+    }
+  } catch {}
+
+  if (
+    userFriendlyMsg.includes('API key not valid') ||
+    userFriendlyMsg.includes('ACCESS_TOKEN_TYPE_UNSUPPORTED') ||
+    userFriendlyMsg.includes('PERMISSION_DENIED') ||
+    userFriendlyMsg.includes('UNAUTHENTICATED') ||
+    rawMsg.includes('401')
+  ) {
+    userFriendlyMsg =
+      'API key is invalid or unauthorized. Please open Settings > Secrets in AI Studio and select a valid Gemini API key.';
+  }
+
+  return userFriendlyMsg;
+}
+
 async function startServer() {
   const app = express();
   const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
   app.use(express.json({ limit: '10mb' }));
 
-  // API Route: Postie Text Agent with Schema
+  // API Route: Postie Text Agent with Schema (Free-tier Gemini models)
   app.post('/api/chat', async (req, res) => {
     try {
       const { messages, context } = req.body;
@@ -190,8 +259,7 @@ Did user edit fields manually in UI?: ${context?.userEditedSummary ? 'Yes, treat
           parts: [{ text: m.content }],
         }));
 
-      // Use current valid models from Google GenAI SDK (gemini-3.8-flash, gemini-flash-latest, gemini-3.1-flash-lite)
-      const modelsToTry = ['gemini-3.8-flash', 'gemini-flash-latest', 'gemini-3.1-flash-lite'];
+      const modelsToTry = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
       let response: any = null;
       let lastErr: any = null;
 
@@ -208,7 +276,7 @@ Did user edit fields manually in UI?: ${context?.userEditedSummary ? 'Yes, treat
           });
 
           const timeoutPromise = new Promise((_, reject) =>
-            setTimeout(() => reject(new Error(`Model ${modelName} request timed out after 20 seconds`)), 20000)
+            setTimeout(() => reject(new Error(`Model ${modelName} request timed out after 30 seconds`)), 30000)
           );
 
           response = (await Promise.race([callPromise, timeoutPromise])) as any;
@@ -225,6 +293,8 @@ Did user edit fields manually in UI?: ${context?.userEditedSummary ? 'Yes, treat
             msg.includes('UNAVAILABLE') ||
             msg.includes('high demand') ||
             msg.includes('429') ||
+            msg.includes('404') ||
+            msg.includes('NOT_FOUND') ||
             msg.includes('timed out')
           ) {
             continue;
@@ -241,80 +311,113 @@ Did user edit fields manually in UI?: ${context?.userEditedSummary ? 'Yes, treat
       let parsed;
       try {
         parsed = JSON.parse(responseText);
-      } catch (parseErr) {
-        return res.status(500).json({ error: 'Failed to parse structured model response as JSON: ' + responseText });
+      } catch (_parseErr) {
+        return res.status(500).json({ error: 'Failed to parse structured model response as JSON.' });
       }
 
       return res.json(parsed);
     } catch (err: any) {
       console.error('Server /api/chat error:', err);
-      const message = err?.message || 'Gemini API call failed.';
-      return res.status(500).json({ error: message });
+      return res.status(500).json({ error: parseFriendlyGeminiError(err, 'Gemini API call failed.') });
     }
   });
 
-  // API Route: Image Generation (Front scenic & Stamp artwork)
+  // API Route: Free-Tier Vector SVG Artwork Generation (Front scenic poster & Commemorative stamp engraving)
   app.post('/api/generate-image', async (req, res) => {
     try {
-      const { prompt, aspectRatio = '4:3', type = 'front' } = req.body;
+      const {
+        prompt,
+        aspectRatio = '4:3',
+        type = 'front',
+        place = 'American Wilderness',
+        paletteHex = '#1d4332',
+        paletteLabel = 'Forest green',
+      } = req.body;
+
       if (!prompt) {
         return res.status(400).json({ error: 'Prompt is required.' });
       }
 
       const ai = getGeminiClient();
 
-      // Attempt 1: Using gemini-3.1-flash-lite-image
-      try {
-        const response = await ai.models.generateContent({
-          model: 'gemini-3.1-flash-lite-image',
-          contents: {
-            parts: [{ text: prompt }],
-          },
-          config: {
-            imageConfig: {
-              aspectRatio: aspectRatio as '1:1' | '3:4' | '4:3' | '9:16' | '16:9',
-            },
-          },
-        });
+      const isStamp = type === 'stamp';
+      const isPortrait = aspectRatio === '3:4';
+      const width = isStamp ? (isPortrait ? 300 : 400) : 800;
+      const height = isStamp ? (isPortrait ? 400 : 300) : 600;
 
-        for (const part of response.candidates?.[0]?.content?.parts ?? []) {
-          if (part.inlineData?.data) {
-            const mime = part.inlineData.mimeType || 'image/png';
-            const imageUrl = `data:${mime};base64,${part.inlineData.data}`;
-            return res.json({ imageUrl });
-          }
-        }
-      } catch (geminiImgErr: any) {
-        console.warn('gemini-3.1-flash-lite-image failed, trying fallback model...', geminiImgErr?.message);
-        
-        // Attempt 2: Fallback to imagen-3.0-generate-002
+      const svgSystemInstruction = isStamp
+        ? `You are a master American commemorative stamp engraver creating crisp, museum-grade vector SVG illustrations.
+Output ONLY raw valid <svg>...</svg> markup with viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg". No markdown fences, no commentary.
+Rules:
+- Style: Classic two-tone intaglio / woodcut commemorative stamp engraving using primary ink color ${paletteHex} (${paletteLabel}), lighter tonal tints/shades of ${paletteHex}, and warm cream paper #f7f3e8.
+- Composition: Frame a single bold, iconic nature vignette centered vertically between y=${Math.round(height * 0.16)} and y=${Math.round(height * 0.84)} so the app's top and bottom stamp lettering remain clean and legible.
+- Add an inner double-line ornamental border frame and subtle fine engraving hatch lines (<line> or <pattern>) for authentic lithograph texture.
+- Use rich layered <path>, <polygon>, <circle>, <ellipse>, <rect>, and <linearGradient> shapes (at least 18-35 well-crafted elements).
+- STRICTLY NO <text> elements, NO letters, NO words, NO numbers, NO prices, NO "Forever", NO USPS logos, NO eagle seals, NO human faces, NO <script>, NO external URLs.`
+        : `You are a master vintage WPA National Park screenprint poster illustrator creating rich, gallery-quality vector SVG landscape illustrations.
+Output ONLY raw valid <svg>...</svg> markup with viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg". No markdown fences, no commentary.
+Rules:
+- Style: Retro 1930s-1960s American National Park screenprint travel poster with bold flat color planes, atmospheric gradients, layered silhouettes, and dramatic natural lighting.
+- Composition: Full-bleed scenic landscape with sky gradient, sun/moon or glowing clouds, 4-5 overlapping depth layers (distant peaks/canyons/coastline, misty midground ridges or waterfalls/rivers, detailed foreground trees/flora/rocks/wildlife specific to the place and prompt). Leave the bottom 18% slightly calmer/darker in tone so the postcard's "Greetings from" banner reads clearly.
+- Include at least 25-50 expressive SVG elements (<linearGradient>, <radialGradient>, <path>, <polygon>, <circle>, <ellipse>, subtle mist bands, silhouette pine/redwood/cactus/wildlife details).
+- STRICTLY NO <text> elements, NO words, NO letters, NO identifiable human faces, NO <script>, NO external URLs.`;
+
+      const userArtPrompt = isStamp
+        ? `Create a decorative commemorative engraving SVG vignette for ${place}. Subject: ${prompt}. Palette: ${paletteLabel} (${paletteHex}) and cream (#f7f3e8). Dimensions: ${width}x${height}.`
+        : `Create a retro National Park travel poster SVG illustration for ${place}. Scene concept: ${prompt}. Dimensions: ${width}x${height}.`;
+
+      const modelsToTry = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+      let response: any = null;
+      let lastErr: any = null;
+
+      for (const modelName of modelsToTry) {
         try {
-          const imgResp = await ai.models.generateImages({
-            model: 'imagen-3.0-generate-002',
-            prompt: prompt,
+          const callPromise = ai.models.generateContent({
+            model: modelName,
+            contents: userArtPrompt,
             config: {
-              numberOfImages: 1,
-              aspectRatio: aspectRatio === '3:4' ? '3:4' : '4:3',
-              outputMimeType: 'image/jpeg',
+              systemInstruction: svgSystemInstruction,
             },
           });
 
-          const base64Bytes = imgResp.generatedImages?.[0]?.image?.imageBytes;
-          if (base64Bytes) {
-            const imageUrl = `data:image/jpeg;base64,${base64Bytes}`;
-            return res.json({ imageUrl });
+          const timeoutPromise = new Promise((_, reject) =>
+            setTimeout(() => reject(new Error(`Illustration model ${modelName} timed out after 30 seconds`)), 30000)
+          );
+
+          response = (await Promise.race([callPromise, timeoutPromise])) as any;
+          if (response?.text) {
+            const encoded = sanitizeAndEncodeSvg(response.text, width, height);
+            if (encoded) {
+              return res.json({ imageUrl: encoded, format: 'svg', model: modelName });
+            }
           }
-        } catch (imagenErr: any) {
-          console.error('imagen-3.0-generate-002 fallback error:', imagenErr?.message);
-          throw new Error(`Image model error: ${imagenErr?.message || geminiImgErr?.message}`);
+        } catch (mErr: any) {
+          lastErr = mErr;
+          console.warn(`SVG generation via ${modelName} failed:`, mErr?.message || mErr);
+          const msg = String(mErr?.message || '');
+          if (
+            msg.includes('503') ||
+            msg.includes('UNAVAILABLE') ||
+            msg.includes('high demand') ||
+            msg.includes('429') ||
+            msg.includes('404') ||
+            msg.includes('NOT_FOUND') ||
+            msg.includes('timed out')
+          ) {
+            continue;
+          }
+          throw mErr;
         }
       }
 
-      return res.status(500).json({ error: 'No image data returned from image generation model.' });
+      if (lastErr) {
+        throw lastErr;
+      }
+
+      return res.status(500).json({ error: 'The model did not return valid SVG artwork. Please try again.' });
     } catch (err: any) {
       console.error('Server /api/generate-image error:', err);
-      const message = err?.message || 'Image generation failed.';
-      return res.status(500).json({ error: message });
+      return res.status(500).json({ error: parseFriendlyGeminiError(err, 'Artwork generation failed.') });
     }
   });
 

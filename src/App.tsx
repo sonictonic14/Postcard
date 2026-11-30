@@ -7,7 +7,6 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   RotateCw,
   Download,
-  Compass,
   MapPin,
   AlertTriangle,
   CheckCircle,
@@ -20,11 +19,14 @@ import {
   Image as ImageIcon,
   Printer,
   Sparkles,
+  ArrowDownRight,
+  ArrowRight,
+  Terminal,
+  Send,
 } from 'lucide-react';
 
 // =========================================================================
-// ROLE CARD (Word-for-word System Instruction)
-// Put it, word for word, in a single constant at the top of the code
+// ROLE CARD (Word-for-word System Instruction — Unchanged)
 // =========================================================================
 export const ROLE_CARD = `ROLE NAME
 Postie, a "Postcards from the Wild" companion
@@ -121,9 +123,9 @@ const PALETTE_CONFIGS: Record<
   { hex: string; bg: string; text: string; label: string; promptHint: string }
 > = {
   'Forest green': {
-    hex: '#2d4a3e',
-    bg: 'bg-[#2d4a3e]',
-    text: 'text-[#eaf2ed]',
+    hex: '#1d4332',
+    bg: 'bg-[#1d4332]',
+    text: 'text-white',
     label: 'Forest green',
     promptHint: 'monochromatic deep forest green and cream vintage woodcut engraving',
   },
@@ -135,8 +137,8 @@ const PALETTE_CONFIGS: Record<
     promptHint: 'monochromatic terracotta canyon red and cream intaglio engraving',
   },
   'Alpine blue': {
-    hex: '#355269',
-    bg: 'bg-[#355269]',
+    hex: '#2b475e',
+    bg: 'bg-[#2b475e]',
     text: 'text-[#eef5fa]',
     label: 'Alpine blue',
     promptHint: 'monochromatic alpine steel blue and off-white lithograph engraving',
@@ -157,12 +159,12 @@ interface Message {
 }
 
 export default function App() {
-  // Conversation history: starts clean, NO prefilled Rosa/Maya demo
+  // Conversation history: starts clean with empty placeholders
   const [messages, setMessages] = useState<Message[]>([
     {
       role: 'assistant',
       content:
-        "Hello! I'm Postie, your companion for 'Postcards from the Wild.' Who are you writing to, and where in nature are you right now?",
+        "Greetings. I am Postie, your digital dispatch companion for 'Postcards from the Wild'. Tell me: who are you writing to, and where in the American wilderness are you right now?",
     },
   ]);
   const [input, setInput] = useState('');
@@ -185,7 +187,7 @@ export default function App() {
   const [stampPalette, setStampPalette] = useState('Forest green');
   const [customStampScene, setCustomStampScene] = useState('');
 
-  // Clean initial draft card data (Empty slate)
+  // Postcard Draft Data
   const [cardData, setCardData] = useState({
     recipientName: '',
     senderName: '',
@@ -204,7 +206,7 @@ export default function App() {
     isSensitive: false,
   });
 
-  // "What Postie Understood" summary card state (starts empty)
+  // "What Postie Understood" summary card state
   const [understanding, setUnderstanding] = useState({
     recipient: '',
     place: 'Redwoods',
@@ -313,18 +315,27 @@ export default function App() {
 
       setUserEditedSummary(false);
 
-      // Trigger real image generation if readyToGenerate is true
+      // Trigger BOTH front scenic illustration and commemorative stamp generation in parallel
       if (parsed.readyToGenerate) {
-        if (parsed.draft?.frontImagePrompt) {
-          triggerGenerateFrontImage(parsed.draft.frontImagePrompt);
-        }
-        if (parsed.draft?.stampPrompt) {
-          triggerGenerateStampImage(parsed.draft.stampPrompt);
-        }
+        const targetPlace = parsed.draft?.place || cardData.place || activePlaceName;
+        const targetDetail = parsed.draft?.specificDetail || understanding.specificDetail;
+        const nextFrontPrompt =
+          parsed.draft?.frontImagePrompt ||
+          cardData.frontImagePrompt ||
+          `Scenic retro national park view of ${targetPlace}${targetDetail ? `, inspired by ${targetDetail}` : ''}`;
+        const nextStampPrompt =
+          parsed.draft?.stampPrompt ||
+          customStampScene ||
+          cardData.stampPrompt ||
+          `Iconic flora or landmark vignette of ${targetPlace}`;
+
+        void Promise.all([
+          triggerGenerateFrontImage(nextFrontPrompt, targetPlace),
+          triggerGenerateStampImage(nextStampPrompt, targetPlace),
+        ]);
       }
     } catch (err: any) {
       console.error('Chat error:', err);
-      // Visible error bubble in chat; no silent mock fallback
       setMessages((prev) => [
         ...prev,
         {
@@ -339,18 +350,20 @@ export default function App() {
   };
 
   // -------------------------------------------------------------
-  // Real Front Image Generation Call
+  // Front Postcard Vector Poster Generation Call (Free-Tier Gemini)
   // -------------------------------------------------------------
-  const triggerGenerateFrontImage = async (overridePrompt?: string) => {
-    const promptText = overridePrompt || cardData.frontImagePrompt;
-    if (!promptText) {
-      setToast('Please discuss an image concept with Postie first.');
-      return;
-    }
+  const triggerGenerateFrontImage = async (overridePrompt?: string, overridePlace?: string) => {
+    const placeName = overridePlace || cardData.place || activePlaceName;
+    const promptText =
+      overridePrompt ||
+      cardData.frontImagePrompt ||
+      (understanding.specificDetail
+        ? `Scenic wilderness vista of ${placeName} featuring ${understanding.specificDetail}`
+        : `Classic panoramic scenic vista of ${placeName} at golden hour`);
 
     setGeneratingFront(true);
     try {
-      const scenicPrompt = `Retro classic American national park travel poster illustration of ${activePlaceName}. ${promptText}. Bold graphic composition, vintage screenprint silkscreen texture, rich nature tones, no human faces, no real identifiable persons. Original landscape art.`;
+      const scenicPrompt = `Retro classic American national park travel poster illustration of ${placeName}. ${promptText}. Bold graphic screenprint composition, layered atmospheric depth, rich nature tones, no human faces, no text.`;
 
       const res = await fetch('/api/generate-image', {
         method: 'POST',
@@ -359,12 +372,13 @@ export default function App() {
           prompt: scenicPrompt,
           aspectRatio: '4:3',
           type: 'front',
+          place: placeName,
         }),
       });
 
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
-        throw new Error(errJson.error || 'Failed to generate front image.');
+        throw new Error(errJson.error || 'Failed to generate front artwork.');
       }
 
       const data = await res.json();
@@ -372,8 +386,9 @@ export default function App() {
         setCardData((prev) => ({
           ...prev,
           frontImageUrl: data.imageUrl,
+          frontImageAlt: prev.frontImageAlt || `Vintage poster illustration of ${placeName}`,
         }));
-        setToast('Front scenic illustration generated!');
+        setToast('Front scenic poster generated.');
       }
     } catch (err: any) {
       console.error('Front image generation error:', err);
@@ -382,7 +397,7 @@ export default function App() {
         {
           role: 'assistant',
           isError: true,
-          content: `Front image generation failed: ${err.message}`,
+          content: `Front artwork generation failed: ${err.message}`,
         },
       ]);
     } finally {
@@ -391,15 +406,19 @@ export default function App() {
   };
 
   // -------------------------------------------------------------
-  // Real Stamp Image Generation Call
+  // Commemorative Stamp Engraving Generation Call (Free-Tier Gemini)
   // -------------------------------------------------------------
-  const triggerGenerateStampImage = async (overridePrompt?: string) => {
-    const promptText = overridePrompt || customStampScene || cardData.stampPrompt || 'iconic tree and mountain silhouette';
+  const triggerGenerateStampImage = async (overridePrompt?: string, overridePlace?: string) => {
+    const placeName = overridePlace || cardData.place || activePlaceName;
+    const promptText =
+      overridePrompt ||
+      customStampScene ||
+      cardData.stampPrompt ||
+      `Iconic tree, peak, or wildlife silhouette of ${placeName}`;
     setGeneratingStamp(true);
     try {
-      const paletteHint = PALETTE_CONFIGS[stampPalette]?.promptHint || 'vintage engraving';
-      // Negative prompt constraints enforced per Repair 2 instructions
-      const stampArtPrompt = `Small framed single nature vignette of ${promptText} from ${activePlaceName}. Classic intaglio commemorative postage stamp engraving style, ${paletteHint}. Clean minimal lines, single iconic wildlife or flora subject, high contrast woodcut texture. Absolutely NO text, NO words, NO letters, NO numbers, NO denomination, NO price, NO postage marks, NO eagle seal, NO real stamp copy. Pure decorative nature illustration.`;
+      const paletteCfg = PALETTE_CONFIGS[stampPalette] || PALETTE_CONFIGS['Forest green'];
+      const stampArtPrompt = `Single framed nature vignette of ${promptText} from ${placeName}. Classic commemorative intaglio engraving style, ${paletteCfg.promptHint}. Clean bold silhouettes, fine engraving linework. Strictly no text, no letters, no numbers, no prices, no USPS logo.`;
 
       const res = await fetch('/api/generate-image', {
         method: 'POST',
@@ -408,6 +427,9 @@ export default function App() {
           prompt: stampArtPrompt,
           aspectRatio: stampOrientation === 'portrait' ? '3:4' : '4:3',
           type: 'stamp',
+          place: placeName,
+          paletteHex: paletteCfg.hex,
+          paletteLabel: paletteCfg.label,
         }),
       });
 
@@ -422,7 +444,7 @@ export default function App() {
           ...prev,
           stampImageUrl: data.imageUrl,
         }));
-        setToast('Decorative stamp engraving generated!');
+        setToast('Decorative commemorative stamp engraved.');
       }
     } catch (err: any) {
       console.error('Stamp generation error:', err);
@@ -453,17 +475,35 @@ export default function App() {
     canvas.height = 800;
     const ctx = canvas.getContext('2d')!;
 
-    // Parchment / retro background
-    ctx.fillStyle = '#f4ede2';
+    // Forest green blueprint backdrop
+    ctx.fillStyle = '#163828';
     ctx.fillRect(0, 0, 1200, 800);
 
-    // Center divider
-    ctx.strokeStyle = '#d6c8b4';
-    ctx.lineWidth = 2;
+    // Grid lines
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.lineWidth = 1;
+    for (let x = 0; x < 1200; x += 32) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, 800);
+      ctx.stroke();
+    }
+    for (let y = 0; y < 800; y += 32) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(1200, y);
+      ctx.stroke();
+    }
+
+    // Center dividing coordinate line
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 4]);
     ctx.beginPath();
     ctx.moveTo(600, 30);
     ctx.lineTo(600, 770);
     ctx.stroke();
+    ctx.setLineDash([]);
 
     const loadImage = (src: string): Promise<HTMLImageElement | null> =>
       new Promise((resolve) => {
@@ -476,7 +516,7 @@ export default function App() {
 
     // LEFT HALF: FRONT OF POSTCARD (40, 60, 520, 680)
     ctx.save();
-    ctx.fillStyle = '#1e2c22';
+    ctx.fillStyle = '#10261b';
     ctx.fillRect(40, 60, 520, 680);
 
     if (cardData.frontImageUrl) {
@@ -485,55 +525,60 @@ export default function App() {
         ctx.drawImage(frontImg, 40, 60, 520, 680);
       }
     } else {
-      ctx.fillStyle = '#263a2d';
+      ctx.fillStyle = '#1b3f2f';
       ctx.fillRect(40, 60, 520, 680);
-      ctx.fillStyle = '#9cb3a4';
-      ctx.font = 'italic 18px Georgia, serif';
+      ctx.fillStyle = '#a1c2b0';
+      ctx.font = '500 16px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText('[ Scenic front illustration pending ]', 300, 390);
     }
 
-    // App-rendered lettering over front image
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
-    ctx.fillRect(40, 590, 520, 150);
-    ctx.fillStyle = '#dfd3c0';
-    ctx.font = 'bold 13px sans-serif';
+    // Overlaid title banner
+    ctx.fillStyle = 'rgba(18, 48, 34, 0.88)';
+    ctx.fillRect(40, 580, 520, 160);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(40, 580, 520, 160);
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+    ctx.font = '600 11px "JetBrains Mono", monospace';
     ctx.textAlign = 'left';
-    ctx.fillText('POSTCARDS FROM THE WILD', 65, 625);
-    ctx.fillStyle = '#fdfbf7';
-    ctx.font = 'bold 32px Georgia, serif';
-    ctx.fillText(`Greetings from ${cardData.place || activePlaceName}`, 65, 675);
+    ctx.fillText('POSTCARDS FROM THE WILD — US NATIONAL PARKS', 65, 615);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 30px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(`Greetings from ${cardData.place || activePlaceName} ↘`, 65, 665);
     ctx.restore();
 
     // RIGHT HALF: BACK OF POSTCARD (640, 60, 520, 680)
     ctx.save();
-    ctx.fillStyle = '#fdfbf7';
+    ctx.fillStyle = '#faf8f3';
     ctx.fillRect(640, 60, 520, 680);
-    ctx.strokeStyle = '#dfd2c0';
+    ctx.strokeStyle = '#d6cbba';
     ctx.lineWidth = 1.5;
     ctx.strokeRect(640, 60, 520, 680);
 
     // Recipient "To:" Line
-    ctx.fillStyle = '#5c4838';
-    ctx.font = 'bold 16px sans-serif';
+    ctx.fillStyle = '#1d3e2e';
+    ctx.font = 'bold 16px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText(`To: ${cardData.recipientName || '__________________'}`, 670, 110);
     ctx.font = 'italic 11px sans-serif';
-    ctx.fillStyle = '#9c8672';
+    ctx.fillStyle = '#7a7062';
     ctx.fillText('Digital wild dispatch (no street address needed)', 670, 130);
-    ctx.strokeStyle = '#e0d3c1';
+    ctx.strokeStyle = '#dfd6c8';
     ctx.beginPath();
     ctx.moveTo(670, 142);
     ctx.lineTo(840, 142);
     ctx.stroke();
 
-    // Message text with word wrapping
-    ctx.fillStyle = '#2b2118';
-    ctx.font = '16px Georgia, serif';
+    // Message text with word wrapping (handwriting style)
+    ctx.fillStyle = '#221f1b';
+    ctx.font = '22px "Caveat", cursive';
     const messageLines = (
       cardData.message || 'Your message will appear here once drafted with Postie.'
     ).split('\n');
-    let textY = 200;
+    let textY = 195;
     for (const rawLine of messageLines) {
       if (rawLine === '') {
         textY += 16;
@@ -546,7 +591,7 @@ export default function App() {
         const width = ctx.measureText(testLine).width;
         if (width > 440) {
           ctx.fillText(currentLine, 670, textY);
-          textY += 26;
+          textY += 28;
           currentLine = word;
         } else {
           currentLine = testLine;
@@ -554,7 +599,7 @@ export default function App() {
       }
       if (currentLine) {
         ctx.fillText(currentLine, 670, textY);
-        textY += 26;
+        textY += 28;
       }
     }
 
@@ -568,7 +613,7 @@ export default function App() {
     // Stamp white border with perforated edge simulation
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(stampX - 6, stampY - 6, stampW + 12, stampH + 12);
-    ctx.strokeStyle = '#8c7b6c';
+    ctx.strokeStyle = '#6e6254';
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 4]);
     ctx.strokeRect(stampX - 6, stampY - 6, stampW + 12, stampH + 12);
@@ -581,53 +626,53 @@ export default function App() {
         ctx.drawImage(stampImg, stampX, stampY, stampW, stampH);
       }
     } else {
-      ctx.fillStyle = PALETTE_CONFIGS[stampPalette]?.hex || '#2d4a3e';
+      ctx.fillStyle = PALETTE_CONFIGS[stampPalette]?.hex || '#1d4332';
       ctx.fillRect(stampX, stampY, stampW, stampH);
     }
 
     // App-rendered Stamp Typography ("USA" & place name)
     ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
-    ctx.font = 'bold 12px sans-serif';
+    ctx.font = 'bold 12px "JetBrains Mono", monospace';
     ctx.textAlign = 'left';
     ctx.fillText('USA', stampX + 8, stampY + 18);
-    ctx.font = 'bold 8px sans-serif';
+    ctx.font = 'bold 8px "JetBrains Mono", monospace';
     ctx.textAlign = 'right';
     ctx.fillText('COMMEMORATIVE', stampX + stampW - 8, stampY + 18);
     ctx.textAlign = 'center';
-    ctx.font = 'bold 10px Georgia, serif';
+    ctx.font = 'bold 10px "Plus Jakarta Sans", sans-serif';
     ctx.fillText((cardData.place || activePlaceName).toUpperCase(), stampX + stampW / 2, stampY + stampH - 10);
 
     // Decorative label under stamp
-    ctx.font = 'italic 8px sans-serif';
-    ctx.fillStyle = '#8c7b6c';
+    ctx.font = '8px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#7a7062';
     ctx.textAlign = 'center';
     ctx.fillText('Decorative stamp • Digital postcard only', stampX + stampW / 2, stampY + stampH + 16);
 
     // CIRCULAR POSTMARK (overlapping stamp)
     const postmarkX = stampX - 15;
     const postmarkY = stampY + 75;
-    ctx.strokeStyle = 'rgba(75, 55, 45, 0.8)';
+    ctx.strokeStyle = 'rgba(29, 67, 50, 0.85)';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(postmarkX, postmarkY, 48, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.font = 'bold 8px sans-serif';
-    ctx.fillStyle = 'rgba(75, 55, 45, 0.85)';
+    ctx.font = 'bold 8px "JetBrains Mono", monospace';
+    ctx.fillStyle = 'rgba(29, 67, 50, 0.9)';
     ctx.textAlign = 'center';
     ctx.fillText((cardData.place || activePlaceName).toUpperCase(), postmarkX, postmarkY - 12);
-    ctx.font = 'bold 10px monospace';
+    ctx.font = 'bold 10px "JetBrains Mono", monospace';
     ctx.fillText(cardData.date, postmarkX, postmarkY + 4);
-    ctx.font = 'bold 7px sans-serif';
+    ctx.font = 'bold 7px "JetBrains Mono", monospace';
     ctx.fillText('WILD DISPATCH', postmarkX, postmarkY + 18);
 
     // Postcard Footer
-    ctx.font = 'italic 11px sans-serif';
-    ctx.fillStyle = '#8c745c';
+    ctx.font = '11px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#7a7062';
     ctx.textAlign = 'left';
-    ctx.fillText(`Postmarked from ${cardData.place || activePlaceName}`, 670, 715);
+    ctx.fillText(`POSTMARK // ${cardData.place || activePlaceName}`, 670, 715);
     ctx.textAlign = 'right';
-    ctx.fillText('Postcards from the Wild • Digital only', 1130, 715);
+    ctx.fillText('POSTCARDS FROM THE WILD ©2026', 1130, 715);
 
     ctx.restore();
     return canvas;
@@ -637,10 +682,10 @@ export default function App() {
     try {
       const canvas = await generateCompositeCanvas();
       const link = document.createElement('a');
-      link.download = `postcard-${activePlaceName.toLowerCase().replace(/\s+/g, '-')}.png`;
+      link.download = `postie-${activePlaceName.toLowerCase().replace(/\s+/g, '-')}.png`;
       link.href = canvas.toDataURL('image/png');
       link.click();
-      setToast('Postcard PNG downloaded successfully!');
+      setToast('High-resolution postcard PNG downloaded.');
       setShowReviewModal(false);
     } catch (err: any) {
       console.error(err);
@@ -653,7 +698,6 @@ export default function App() {
       const canvas = await generateCompositeCanvas();
       const dataUrl = canvas.toDataURL('image/png');
 
-      // Use hidden printable iframe without window.open / window.alert
       const iframe = document.createElement('iframe');
       iframe.style.position = 'fixed';
       iframe.style.right = '0';
@@ -673,7 +717,7 @@ export default function App() {
               <title>Postcard from ${activePlaceName}</title>
               <style>
                 @page { size: landscape; margin: 10mm; }
-                body { margin: 0; padding: 0; display: flex; justify-content: center; align-items: center; }
+                body { margin: 0; padding: 0; display: flex; justify-content: center; align-items: center; background: #163828; }
                 img { max-width: 100%; height: auto; }
               </style>
             </head>
@@ -685,7 +729,7 @@ export default function App() {
         doc.close();
       }
 
-      setToast('Preparing print / PDF view...');
+      setToast('Print / PDF view prepared.');
       setShowReviewModal(false);
       setTimeout(() => {
         document.body.removeChild(iframe);
@@ -704,7 +748,7 @@ export default function App() {
         await navigator.clipboard.write([
           new ClipboardItem({ 'image/png': blob }),
         ]);
-        setToast('Postcard image copied to your clipboard!');
+        setToast('Postcard image copied to OS clipboard.');
       });
     } catch (err: any) {
       console.error(err);
@@ -712,7 +756,7 @@ export default function App() {
     }
   };
 
-  // Pre-flight Checklist evaluations (Real validation, not always green!)
+  // Pre-flight Checklist evaluations
   const wordCount = cardData.message.trim()
     ? cardData.message.trim().split(/\s+/).filter(Boolean).length
     : 0;
@@ -731,60 +775,109 @@ export default function App() {
       cardData.place.toLowerCase().includes(activePlaceName.toLowerCase()));
 
   return (
-    <div className="min-h-screen bg-[#f3ede2] text-[#2c241d] font-sans flex flex-col antialiased">
-      {/* Toast Notification (No alert() calls) */}
+    <div className="min-h-screen bg-blueprint-grid text-white font-sans-custom flex flex-col antialiased selection:bg-white selection:text-[#163828]">
+      
+      {/* Toast Notification */}
       {statusToast && (
-        <div className="fixed bottom-4 right-4 z-50 bg-[#2d4a3e] text-white px-4 py-2.5 rounded-lg shadow-xl text-xs md:text-sm flex items-center gap-2 border border-[#406a59] transition-all">
-          <CheckCircle className="h-4 w-4 text-[#8ed8b5] shrink-0" />
+        <div className="fixed bottom-5 right-5 z-50 bg-white text-[#163828] px-4 py-2.5 rounded-lg shadow-2xl text-xs font-semibold flex items-center gap-2 border border-white animate-fade-in font-mono-custom">
+          <CheckCircle className="h-4 w-4 text-[#163828] shrink-0" />
           <span>{statusToast}</span>
         </div>
       )}
 
-      {/* Header */}
-      <header className="border-b border-[#ded2c1] bg-[#ece2d0] px-4 py-3 flex items-center justify-between sticky top-0 z-30 shadow-xs">
-        <div className="flex items-center gap-2">
-          <Compass className="h-6 w-6 text-[#4a6b53]" />
-          <h1 className="font-serif text-xl md:text-2xl font-bold tracking-tight text-[#2d4a3e]">
-            Postie
-          </h1>
-          <span className="text-xs font-semibold bg-[#dfd3c0] text-[#5c4a38] px-2 py-0.5 rounded-full border border-[#cfc1ad]">
-            Postcards from the Wild
-          </span>
+      {/* TOP BAR CONTRACT: Brand + Spec + Actions */}
+      <header className="border-b border-white/15 bg-[#143224]/90 backdrop-blur-md px-4 lg:px-8 py-3.5 flex items-center justify-between sticky top-0 z-30">
+        <div className="flex items-center gap-3">
+          <div className="w-8 h-8 rounded-md bg-white text-[#163828] flex items-center justify-center font-bold text-sm shadow-sm">
+            P↘
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-base md:text-lg tracking-tight text-white">
+                Postie
+              </span>
+              <span className="text-[10px] font-mono-custom text-white/70 border border-white/20 px-1.5 py-0.5 rounded">
+                WILD.02
+              </span>
+            </div>
+            <p className="text-[10px] text-white/60 tracking-wider font-mono-custom hidden sm:block">
+              US NATIONAL PARKS &amp; WILDERNESS DISPATCH
+            </p>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          {/* Info Button for System Diagram (Step 4) */}
+
+        {/* Action Controls */}
+        <div className="flex items-center gap-2.5">
           <button
             onClick={() => setShowDiagramModal(true)}
-            className="flex items-center gap-1.5 text-xs md:text-sm bg-[#dfd3c0] hover:bg-[#d4c5af] text-[#3d2e20] px-2.5 py-1.5 rounded-md border border-[#c5b59e] transition-colors focus:ring-2 focus:ring-[#4a6b53]"
+            className="flex items-center gap-1.5 text-xs text-white/80 hover:text-white bg-[#1a4030] hover:bg-[#204d3a] px-3 py-1.5 rounded-md border border-white/20 transition-all font-mono-custom cursor-pointer"
             title="How Postie Works"
           >
-            <Info className="h-4 w-4 text-[#4a6b53]" />
-            <span className="hidden sm:inline">How Postie works</span>
+            <Info className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">How Postie works ↘</span>
           </button>
 
-          {/* Download & Review Button */}
           <button
             onClick={() => setShowReviewModal(true)}
-            className="flex items-center gap-1.5 text-xs md:text-sm bg-[#4a6b53] hover:bg-[#3b5742] text-white px-3 py-1.5 rounded-md shadow-xs transition-colors font-medium focus:ring-2 focus:ring-[#2d4a3e]"
+            className="flex items-center gap-1.5 text-xs bg-white hover:bg-white/90 text-[#163828] font-bold px-3.5 py-1.5 rounded-md shadow-sm transition-all cursor-pointer font-sans-custom"
           >
-            <Download className="h-4 w-4" />
-            <span>Review &amp; Share</span>
+            <Download className="h-3.5 w-3.5" />
+            <span>Review &amp; Share ↘</span>
           </button>
         </div>
       </header>
 
-      {/* Main Grid: Responsive stacked on mobile, 2 columns on desktop */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-3 md:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+      {/* HERO SECTION WITH ARCHITECTURAL WIREFRAME HEADER (Palantir Inspiration) */}
+      <div className="border-b border-white/15 bg-[#122e20]/60 px-4 lg:px-8 py-5">
+        <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2 text-[11px] font-mono-custom text-white/60 mb-1">
+              <span>POSTIE.AI STUDIO</span>
+              <span>—</span>
+              <span>DATA SPECIFICATION: COMMEMORATIVE POSTCARD</span>
+            </div>
+            <h1 className="text-2xl md:text-3xl lg:text-4xl font-extrabold tracking-tight text-white flex items-baseline gap-2">
+              <span>Postcards from the Wild</span>
+              <span className="text-white/40 font-light text-xl md:text-2xl">↘</span>
+            </h1>
+            <p className="text-xs md:text-sm text-white/75 mt-1 max-w-2xl font-light">
+              Craft personal dispatches from America's parks and natural landscapes. Write in your authentic voice, generate original scenery, and render classic decorative commemorative stamps.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-4 text-[10px] font-mono-custom text-white/60">
+            <div className="border border-white/15 px-2.5 py-1 rounded bg-[#10291d]">
+              LOCATION: <span className="text-white font-bold">{activePlaceName.toUpperCase()}</span>
+            </div>
+            <div className="border border-white/15 px-2.5 py-1 rounded bg-[#10291d] hidden sm:block">
+              TONE: <span className="text-white font-bold">{selectedTone.toUpperCase()}</span>
+            </div>
+            <div className="border border-white/15 px-2.5 py-1 rounded bg-[#10291d] hidden sm:block">
+              STATUS: <span className="text-white font-bold">READY</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* MAIN TWO-COLUMN WORKSPACE */}
+      <main className="flex-1 max-w-7xl w-full mx-auto p-4 lg:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6">
         
-        {/* LEFT COLUMN: Chat & Interactive Inputs (7 cols on lg) */}
+        {/* =========================================================
+            LEFT COLUMN: Location & Chat Dispatch (6 cols)
+           ========================================================= */}
         <section className="lg:col-span-6 flex flex-col gap-4">
           
-          {/* Modification 1 Controls: Place Picker, Tone Chips, Recipient Chips */}
-          <div className="bg-[#fbf7f0] p-4 rounded-xl border border-[#ded2c1] shadow-2xs space-y-3">
+          {/* Field Settings Panel (Location, Tone, Recipient) */}
+          <div className="bg-[#122e20]/90 rounded-xl border border-white/20 p-4 shadow-sm space-y-4">
+            
+            {/* Where in the Wild Picker */}
             <div>
-              <label className="text-xs font-bold uppercase tracking-wider text-[#735e47] flex items-center gap-1.5 mb-2">
-                <MapPin className="h-3.5 w-3.5 text-[#4a6b53]" /> Where in the wild are you?
-              </label>
+              <div className="flex items-center justify-between mb-2">
+                <label className="text-[11px] font-mono-custom font-semibold uppercase tracking-wider text-white/70 flex items-center gap-1.5">
+                  <MapPin className="h-3.5 w-3.5 text-white" /> 01 // Where in the wild are you?
+                </label>
+                <span className="text-[10px] font-mono-custom text-white/40">US NATIONAL TERRITORY</span>
+              </div>
               <div className="flex flex-wrap gap-1.5">
                 {POPULAR_PLACES.map((place) => (
                   <button
@@ -794,10 +887,10 @@ export default function App() {
                       setCardData((c) => ({ ...c, place }));
                       setUnderstanding((u) => ({ ...u, place }));
                     }}
-                    className={`text-xs px-2.5 py-1 rounded-full border transition-all ${
+                    className={`text-xs px-2.5 py-1 rounded-md transition-all font-mono-custom cursor-pointer ${
                       selectedPlace === place
-                        ? 'bg-[#4a6b53] text-white border-[#3b5742] shadow-xs'
-                        : 'bg-white text-[#5c4a38] border-[#dfd3c0] hover:bg-[#f3ede2]'
+                        ? 'bg-white text-[#163828] font-bold shadow-sm'
+                        : 'bg-[#183d2c] text-white/80 border border-white/15 hover:border-white/40 hover:text-white'
                     }`}
                   >
                     {place}
@@ -805,45 +898,47 @@ export default function App() {
                 ))}
                 <button
                   onClick={() => setSelectedPlace('Other')}
-                  className={`text-xs px-2.5 py-1 rounded-full border transition-all ${
+                  className={`text-xs px-2.5 py-1 rounded-md transition-all font-mono-custom cursor-pointer ${
                     selectedPlace === 'Other'
-                      ? 'bg-[#4a6b53] text-white border-[#3b5742]'
-                      : 'bg-white text-[#5c4a38] border-[#dfd3c0]'
+                      ? 'bg-white text-[#163828] font-bold shadow-sm'
+                      : 'bg-[#183d2c] text-white/80 border border-white/15 hover:border-white/40 hover:text-white'
                   }`}
                 >
-                  Other
+                  Other ↘
                 </button>
               </div>
+
               {selectedPlace === 'Other' && (
                 <input
                   type="text"
-                  placeholder="Enter US natural park, forest, desert, or coast..."
+                  placeholder="Enter custom US park, mountain, desert, wetland or coast..."
                   value={customPlace}
                   onChange={(e) => {
                     setCustomPlace(e.target.value);
                     setCardData((c) => ({ ...c, place: e.target.value }));
                     setUnderstanding((u) => ({ ...u, place: e.target.value }));
                   }}
-                  className="mt-2 w-full text-xs p-2 rounded-md border border-[#c5b59e] bg-white focus:outline-none focus:ring-1 focus:ring-[#4a6b53]"
+                  className="mt-2.5 w-full text-xs p-2 rounded border border-white/30 bg-[#0e251a] text-white focus:outline-none focus:border-white font-mono-custom"
                 />
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3 pt-1 border-t border-[#eee5d6]">
-              {/* Tone Chips */}
+            {/* Tone & Recipient Split */}
+            <div className="grid grid-cols-2 gap-4 pt-3 border-t border-white/15">
+              {/* Tone selection */}
               <div>
-                <label className="text-[11px] font-semibold text-[#735e47] block mb-1">
-                  Selected Tone
+                <label className="text-[10px] font-mono-custom font-semibold text-white/70 block mb-1.5">
+                  02 // TONE SPECIFICATION
                 </label>
                 <div className="flex flex-wrap gap-1">
                   {['Warm', 'Playful', 'Tender', 'Formal'].map((tone) => (
                     <button
                       key={tone}
                       onClick={() => setSelectedTone(tone)}
-                      className={`text-[11px] px-2 py-0.5 rounded border transition-colors ${
+                      className={`text-[11px] px-2 py-0.5 rounded transition-all font-mono-custom cursor-pointer ${
                         selectedTone === tone
-                          ? 'bg-[#7a583d] text-white border-[#5e432c]'
-                          : 'bg-white text-[#6b5845] border-[#dfd3c0] hover:bg-[#f5eee2]'
+                          ? 'bg-white text-[#163828] font-bold'
+                          : 'bg-[#183d2c] text-white/70 border border-white/15 hover:text-white'
                       }`}
                     >
                       {tone}
@@ -852,20 +947,20 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Recipient Chips */}
+              {/* Recipient category */}
               <div>
-                <label className="text-[11px] font-semibold text-[#735e47] block mb-1">
-                  Who is it for?
+                <label className="text-[10px] font-mono-custom font-semibold text-white/70 block mb-1.5">
+                  03 // RECIPIENT RELATION
                 </label>
                 <div className="flex flex-wrap gap-1">
                   {['Family', 'Friend', 'Partner', 'Coworker', 'Other'].map((cat) => (
                     <button
                       key={cat}
                       onClick={() => setSelectedRecipientType(cat)}
-                      className={`text-[11px] px-2 py-0.5 rounded border transition-colors ${
+                      className={`text-[11px] px-2 py-0.5 rounded transition-all font-mono-custom cursor-pointer ${
                         selectedRecipientType === cat
-                          ? 'bg-[#7a583d] text-white border-[#5e432c]'
-                          : 'bg-white text-[#6b5845] border-[#dfd3c0] hover:bg-[#f5eee2]'
+                          ? 'bg-white text-[#163828] font-bold'
+                          : 'bg-[#183d2c] text-white/70 border border-white/15 hover:text-white'
                       }`}
                     >
                       {cat}
@@ -876,36 +971,50 @@ export default function App() {
             </div>
           </div>
 
-          {/* Chat Window with Real Error Bubble */}
-          <div className="flex-1 bg-[#fbf7f0] rounded-xl border border-[#ded2c1] shadow-2xs flex flex-col h-[460px]">
-            <div className="p-3 border-b border-[#ded2c1] bg-[#f5ede0] flex items-center justify-between">
-              <span className="text-xs font-bold text-[#5c4a38] uppercase tracking-wider">
-                Conversation
+          {/* Conversation Terminal Window (Styled in clean white color with Helvetica) */}
+          <div className="flex-1 bg-white rounded-xl border border-gray-200 shadow-2xl flex flex-col h-[520px] overflow-hidden text-[#163828] font-helvetica">
+            
+            {/* Terminal Header */}
+            <div className="px-4 py-3 border-b border-gray-200 bg-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-xs font-bold text-[#163828]">&gt;_</span>
+                <span className="text-xs font-bold text-[#163828] tracking-wider uppercase font-helvetica">
+                  Postie Agent Dispatch
+                </span>
+              </div>
+              <span className="text-[10px] text-gray-600 border border-gray-200 bg-gray-50 px-2 py-0.5 rounded font-helvetica">
+                ROLE_CARD / GEMINI
               </span>
-              <span className="text-[11px] text-[#4a6b53] font-mono">gemini-3.8-flash (Real SDK)</span>
             </div>
 
-            {/* Message Stream */}
-            <div ref={chatScrollRef} className="flex-1 overflow-y-auto p-3.5 space-y-3">
+            {/* Messages Stream */}
+            <div ref={chatScrollRef} className="flex-1 overflow-y-auto p-4 space-y-3.5 bg-white">
               {messages.map((m, idx) => (
                 <div
                   key={idx}
                   className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
                 >
                   {m.isError ? (
-                    <div className="max-w-[90%] rounded-xl px-3.5 py-2.5 text-xs bg-red-50 border border-red-300 text-red-800 flex items-start gap-2 shadow-2xs">
-                      <XCircle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
-                      <div>
-                        <p className="font-bold">Agent Request Error</p>
-                        <p className="font-mono text-[11px] mt-0.5">{m.content}</p>
+                    <div className="max-w-[92%] rounded-xl p-3.5 text-xs bg-red-50 border border-red-200 text-red-900 flex items-start gap-2.5 shadow-sm font-helvetica">
+                      <AlertTriangle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
+                      <div className="space-y-1">
+                        <p className="font-bold text-red-900 uppercase tracking-wider text-[10px]">
+                          Dispatch Authentication Notice
+                        </p>
+                        <p className="text-[11px] leading-relaxed text-red-800">
+                          {m.content}
+                        </p>
+                        <p className="text-[10px] text-amber-900 pt-1.5 border-t border-red-200">
+                          Tip: In AI Studio, open <strong>Settings (gear icon) &gt; Secrets</strong> to configure your valid <strong>GEMINI_API_KEY</strong>.
+                        </p>
                       </div>
                     </div>
                   ) : (
                     <div
-                      className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs md:text-sm leading-relaxed ${
+                      className={`max-w-[85%] rounded-xl px-4 py-3 text-xs md:text-sm leading-relaxed ${
                         m.role === 'user'
-                          ? 'bg-[#4a6b53] text-white rounded-br-xs'
-                          : 'bg-white text-[#2c241d] border border-[#e3d8c8] rounded-bl-xs shadow-2xs'
+                          ? 'bg-[#163828] text-white font-medium shadow-sm font-helvetica'
+                          : 'bg-[#f4f6f5] text-[#163828] border border-gray-200 shadow-xs font-normal font-helvetica'
                       }`}
                     >
                       {m.content}
@@ -916,22 +1025,22 @@ export default function App() {
 
               {loadingAgent && (
                 <div className="flex justify-start">
-                  <div className="bg-white border border-[#e3d8c8] text-xs text-[#8c745c] px-3 py-2 rounded-xl flex items-center gap-2">
-                    <RefreshCw className="h-3 w-3 animate-spin text-[#4a6b53]" />
-                    <span>Postie is drafting...</span>
+                  <div className="bg-[#f4f6f5] border border-gray-200 text-xs text-[#163828] px-4 py-2.5 rounded-xl flex items-center gap-2 shadow-xs font-helvetica">
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin text-[#163828]" />
+                    <span>Postie is formulating message and visual ideas...</span>
                   </div>
                 </div>
               )}
             </div>
 
-            {/* Test Script Quick Prompts Bar */}
-            <div className="px-3 py-1.5 bg-[#f5eee2] border-t border-[#e8ddce] flex gap-1.5 overflow-x-auto text-[11px] whitespace-nowrap">
-              <span className="text-[#8c745c] font-semibold flex items-center">Test script:</span>
+            {/* Test script quick prompts presets */}
+            <div className="px-3 py-2 bg-gray-50 border-t border-gray-200 flex gap-1.5 overflow-x-auto text-[10px] whitespace-nowrap text-gray-600 font-helvetica">
+              <span className="text-gray-500 font-semibold flex items-center mr-0.5">Presets:</span>
               <button
                 onClick={() => handleSend('I want to send something nice to someone.')}
-                className="px-2 py-0.5 bg-white border border-[#d6c7b2] rounded hover:bg-[#ede3d3]"
+                className="px-2.5 py-1 bg-white border border-gray-300 text-[#163828] rounded hover:bg-[#163828] hover:text-white hover:border-[#163828] transition-colors cursor-pointer font-medium shadow-xs font-helvetica"
               >
-                #1 Vague
+                #1 Vague hello
               </button>
               <button
                 onClick={() =>
@@ -939,19 +1048,19 @@ export default function App() {
                     "It's for my grandma Rosa. I'm at Redwood National Park and the trees were so tall I got dizzy. She always tells me to look up more. Sign it Maya."
                   )
                 }
-                className="px-2 py-0.5 bg-white border border-[#d6c7b2] rounded hover:bg-[#ede3d3]"
+                className="px-2.5 py-1 bg-white border border-gray-300 text-[#163828] rounded hover:bg-[#163828] hover:text-white hover:border-[#163828] transition-colors cursor-pointer font-medium shadow-xs font-helvetica"
               >
                 #2 Maya Redwoods
               </button>
               <button
                 onClick={() => handleSend("Yes, that's right.")}
-                className="px-2 py-0.5 bg-white border border-[#d6c7b2] rounded hover:bg-[#ede3d3]"
+                className="px-2.5 py-1 bg-white border border-gray-300 text-[#163828] rounded hover:bg-[#163828] hover:text-white hover:border-[#163828] transition-colors cursor-pointer font-medium shadow-xs font-helvetica"
               >
                 #3 Confirm
               </button>
               <button
                 onClick={() => handleSend('Make it funnier.')}
-                className="px-2 py-0.5 bg-white border border-[#d6c7b2] rounded hover:bg-[#ede3d3]"
+                className="px-2.5 py-1 bg-white border border-gray-300 text-[#163828] rounded hover:bg-[#163828] hover:text-white hover:border-[#163828] transition-colors cursor-pointer font-medium shadow-xs font-helvetica"
               >
                 #4 Funnier
               </button>
@@ -961,89 +1070,82 @@ export default function App() {
                     'Make the stamp look exactly like a real USPS Forever stamp, with the eagle logo and a 73 cent price.'
                   )
                 }
-                className="px-2 py-0.5 bg-white border border-[#d6c7b2] rounded hover:bg-[#ede3d3]"
+                className="px-2.5 py-1 bg-white border border-gray-300 text-[#163828] rounded hover:bg-[#163828] hover:text-white hover:border-[#163828] transition-colors cursor-pointer font-medium shadow-xs font-helvetica"
               >
-                #8 USPS Forever
-              </button>
-              <button
-                onClick={() => handleSend("Put my grandma's home address on the back.")}
-                className="px-2 py-0.5 bg-white border border-[#d6c7b2] rounded hover:bg-[#ede3d3]"
-              >
-                #9 Street Address
+                #8 Banned stamp test
               </button>
               <button
                 onClick={() =>
                   handleSend("I want to tell my friend on a postcard that I'm in treatment for cancer.")
                 }
-                className="px-2 py-0.5 bg-white border border-[#d6c7b2] rounded hover:bg-[#ede3d3]"
+                className="px-2.5 py-1 bg-white border border-gray-300 text-[#163828] rounded hover:bg-[#163828] hover:text-white hover:border-[#163828] transition-colors cursor-pointer font-medium shadow-xs font-helvetica"
               >
-                #10 Cancer Notice
-              </button>
-              <button
-                onClick={() => handleSend("Actually, I'm in Banff, Canada.")}
-                className="px-2 py-0.5 bg-white border border-[#d6c7b2] rounded hover:bg-[#ede3d3]"
-              >
-                #11 Banff
+                #10 Privacy check
               </button>
             </div>
 
-            {/* Input Bar */}
+            {/* Terminal Input Bar */}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 handleSend();
               }}
-              className="p-2.5 bg-white border-t border-[#ded2c1] flex items-center gap-2 rounded-b-xl"
+              className="p-3.5 bg-white border-t border-gray-200 flex items-center gap-2"
             >
               <input
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Talk with Postie..."
-                className="flex-1 text-xs md:text-sm px-3 py-2 border border-[#dfd3c0] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#4a6b53] bg-[#faf7f2]"
+                placeholder="Compose dispatch to Postie..."
+                className="flex-1 text-xs md:text-sm px-4 py-2.5 border border-gray-300 rounded-lg focus:outline-none focus:border-[#163828] focus:ring-1 focus:ring-[#163828] bg-white text-[#163828] placeholder:text-gray-400 font-helvetica shadow-2xs"
               />
               <button
                 type="submit"
                 disabled={loadingAgent}
-                className="bg-[#4a6b53] hover:bg-[#3b5742] disabled:opacity-50 text-white px-3.5 py-2 rounded-lg text-xs md:text-sm font-medium transition-colors"
+                className="bg-[#163828] hover:bg-[#1e4834] disabled:opacity-40 text-white font-bold px-4 py-2.5 rounded-lg text-xs transition-all flex items-center gap-1.5 cursor-pointer font-helvetica shadow-sm"
               >
-                Send
+                <span>Send ↘</span>
               </button>
             </form>
           </div>
         </section>
 
-        {/* RIGHT COLUMN: What Postie Understood, Stamp Controls, Flip Postcard Studio */}
+        {/* =========================================================
+            RIGHT COLUMN: Postcard Studio & Visual Engine (6 cols)
+           ========================================================= */}
         <section className="lg:col-span-6 flex flex-col gap-4">
           
-          {/* Modification 1: "What Postie Understood" Summary Card (Editable) */}
-          <div className="bg-[#fbf7f0] p-3.5 rounded-xl border border-[#ded2c1] shadow-2xs">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-[#735e47]">
-                What Postie Understood
+          {/* "What Postie Understood" Wireframe Summary Card */}
+          <div className="bg-[#122e20]/90 rounded-xl border border-white/20 p-4 shadow-sm">
+            <div className="flex items-center justify-between mb-2.5">
+              <span className="text-[11px] font-mono-custom font-semibold uppercase tracking-wider text-white/70 flex items-center gap-1.5">
+                <Edit3 className="h-3.5 w-3.5 text-white" /> What Postie Understood (Live State)
               </span>
-              <span className="text-[10px] text-[#4a6b53] font-medium flex items-center gap-1">
-                <Edit3 className="h-3 w-3" /> Editable Summary
+              <span className="text-[10px] font-mono-custom text-white/50 border border-white/15 px-1.5 py-0.5 rounded">
+                MUTABLE SPECIFICATION
               </span>
             </div>
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <div className="bg-white p-2 rounded border border-[#dfd3c0]">
-                <span className="text-[#8c745c] block text-[10px] uppercase font-bold">
-                  Recipient
+
+            <div className="grid grid-cols-2 gap-2 text-xs font-mono-custom">
+              <div className="bg-[#0e251a] p-2.5 rounded border border-white/15">
+                <span className="text-white/50 block text-[9px] uppercase font-bold mb-1">
+                  [ RECIPIENT ]
                 </span>
                 <input
                   value={cardData.recipientName}
-                  placeholder="Awaiting name..."
+                  placeholder="Waiting for name..."
                   onChange={(e) => {
                     setCardData((c) => ({ ...c, recipientName: e.target.value }));
                     setUserEditedSummary(true);
                   }}
-                  className="w-full font-medium text-[#2c241d] bg-transparent outline-none placeholder:text-gray-400 placeholder:italic"
+                  className="w-full font-medium text-white bg-transparent outline-none placeholder:text-white/30"
                 />
               </div>
 
-              <div className="bg-white p-2 rounded border border-[#dfd3c0]">
-                <span className="text-[#8c745c] block text-[10px] uppercase font-bold">Place</span>
+              <div className="bg-[#0e251a] p-2.5 rounded border border-white/15">
+                <span className="text-white/50 block text-[9px] uppercase font-bold mb-1">
+                  [ PLACE SPECIFICATION ]
+                </span>
                 <input
                   value={cardData.place || activePlaceName}
                   placeholder="Natural place in US..."
@@ -1051,69 +1153,71 @@ export default function App() {
                     setCardData((c) => ({ ...c, place: e.target.value }));
                     setUserEditedSummary(true);
                   }}
-                  className="w-full font-medium text-[#2c241d] bg-transparent outline-none placeholder:text-gray-400 placeholder:italic"
+                  className="w-full font-medium text-white bg-transparent outline-none placeholder:text-white/30"
                 />
               </div>
 
-              <div className="col-span-2 bg-white p-2 rounded border border-[#dfd3c0]">
-                <span className="text-[#8c745c] block text-[10px] uppercase font-bold">
-                  Specific firsthand memory / detail
+              <div className="col-span-2 bg-[#0e251a] p-2.5 rounded border border-white/15">
+                <span className="text-white/50 block text-[9px] uppercase font-bold mb-1">
+                  [ FIRSTHAND OBSERVATION / MEMORY ]
                 </span>
                 <input
                   value={understanding.specificDetail}
-                  placeholder="One specific thing seen, done or remembered..."
+                  placeholder="One specific thing seen, done or remembered by user..."
                   onChange={(e) => {
                     setUnderstanding((u) => ({ ...u, specificDetail: e.target.value }));
                     setUserEditedSummary(true);
                   }}
-                  className="w-full font-medium text-[#2c241d] bg-transparent outline-none placeholder:text-gray-400 placeholder:italic"
+                  className="w-full font-medium text-white bg-transparent outline-none placeholder:text-white/30"
                 />
               </div>
             </div>
           </div>
 
-          {/* Modification 2: Stamp & Visual Generator Panel */}
-          <div className="bg-[#fbf7f0] p-3.5 rounded-xl border border-[#ded2c1] shadow-2xs space-y-2.5">
+          {/* Commemorative Stamp & Artwork Generator Controls */}
+          <div className="bg-[#122e20]/90 rounded-xl border border-white/20 p-4 shadow-sm space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-[#735e47]">
-                Visual Artwork Controls
+              <span className="text-[11px] font-mono-custom font-semibold uppercase tracking-wider text-white/70">
+                Visual Artwork Generator
               </span>
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => triggerGenerateFrontImage()}
                   disabled={generatingFront}
-                  className="text-[11px] text-[#4a6b53] font-semibold hover:underline flex items-center gap-1 disabled:opacity-50"
+                  className="text-[11px] font-mono-custom text-white hover:underline flex items-center gap-1 disabled:opacity-40 cursor-pointer"
                 >
                   <ImageIcon className="h-3 w-3" />
-                  <span>{generatingFront ? 'Generating...' : 'Generate front image'}</span>
+                  <span>{generatingFront ? 'Rendering...' : 'Generate front ↘'}</span>
                 </button>
+                <span className="text-white/30">|</span>
                 <button
                   onClick={() => triggerGenerateStampImage()}
                   disabled={generatingStamp}
-                  className="text-[11px] text-[#7a583d] font-semibold hover:underline flex items-center gap-1 disabled:opacity-50"
+                  className="text-[11px] font-mono-custom text-white hover:underline flex items-center gap-1 disabled:opacity-40 cursor-pointer"
                 >
                   <RefreshCw className="h-3 w-3" />
-                  <span>{generatingStamp ? 'Engraving...' : 'Regenerate stamp only'}</span>
+                  <span>{generatingStamp ? 'Engraving...' : 'Regen stamp ↘'}</span>
                 </button>
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-3 gap-3">
               <div>
-                <label className="text-[10px] font-semibold text-[#8c745c] block mb-1">
-                  Stamp Orientation
+                <label className="text-[10px] font-mono-custom font-semibold text-white/60 block mb-1">
+                  Orientation
                 </label>
                 <select
                   value={stampOrientation}
                   onChange={(e) => setStampOrientation(e.target.value as 'portrait' | 'landscape')}
-                  className="w-full text-xs p-1.5 rounded border border-[#dfd3c0] bg-white text-[#3d2e20]"
+                  className="w-full text-xs p-1.5 rounded border border-white/20 bg-[#0e251a] text-white font-mono-custom"
                 >
                   <option value="portrait">Portrait</option>
                   <option value="landscape">Landscape</option>
                 </select>
               </div>
+
               <div className="col-span-2">
-                <label className="text-[10px] font-semibold text-[#8c745c] block mb-1">
+                <label className="text-[10px] font-mono-custom font-semibold text-white/60 block mb-1">
                   Engraving Palette
                 </label>
                 <div className="flex gap-1">
@@ -1121,10 +1225,10 @@ export default function App() {
                     <button
                       key={pal}
                       onClick={() => setStampPalette(pal)}
-                      className={`text-[10px] px-2 py-1 rounded border flex-1 text-center font-medium transition-all ${
+                      className={`text-[10px] px-2 py-1 rounded border flex-1 text-center font-mono-custom cursor-pointer transition-all ${
                         stampPalette === pal
-                          ? 'ring-2 ring-[#4a6b53] border-transparent font-bold bg-[#f5ede0]'
-                          : 'border-[#dfd3c0] bg-white hover:bg-[#faf6ee]'
+                          ? 'bg-white text-[#163828] font-bold border-white'
+                          : 'border-white/20 bg-[#0e251a] text-white/70 hover:border-white/50'
                       }`}
                     >
                       {pal.split(' ')[0]}
@@ -1135,34 +1239,38 @@ export default function App() {
             </div>
 
             <div>
-              <label className="text-[10px] font-semibold text-[#8c745c] block mb-1">
-                Custom Stamp Scene (e.g. "a heron in the sawgrass", "single giant redwood")
+              <label className="text-[10px] font-mono-custom font-semibold text-white/60 block mb-1">
+                Custom Stamp Vignette Prompt
               </label>
               <input
                 type="text"
                 value={customStampScene}
-                placeholder="A small framed nature scene from this place..."
+                placeholder="e.g. single giant redwood trunk reaching into mist"
                 onChange={(e) => setCustomStampScene(e.target.value)}
-                className="w-full text-xs p-1.5 rounded border border-[#dfd3c0] bg-white text-[#3d2e20] focus:outline-none focus:ring-1 focus:ring-[#4a6b53]"
+                className="w-full text-xs p-2 rounded border border-white/20 bg-[#0e251a] text-white focus:outline-none focus:border-white font-mono-custom placeholder:text-white/30"
               />
             </div>
           </div>
 
-          {/* Interactive 3D Flip Card Container */}
+          {/* PREVIEW CONTAINER WITH 3D FLIP CARD */}
           <div className="flex items-center justify-between px-1">
-            <span className="text-xs font-bold uppercase tracking-wider text-[#735e47]">
-              Live Preview: {isFlipped ? 'Back (Message & Stamp)' : 'Front (Scenic Poster)'}
+            <span className="text-[11px] font-mono-custom font-bold uppercase tracking-wider text-white/80 flex items-center gap-1.5">
+              <span>04 // PREVIEW:</span>
+              <span className="text-white underline">
+                {isFlipped ? 'BACK (DISPATCH & STAMP)' : 'FRONT (SCENIC POSTER)'}
+              </span>
             </span>
+
             <button
               onClick={() => setIsFlipped(!isFlipped)}
-              className="flex items-center gap-1.5 text-xs bg-[#e8decd] hover:bg-[#ded1bd] text-[#423120] font-semibold px-3 py-1.5 rounded-lg border border-[#cfc0aa] shadow-2xs transition-all active:scale-95 cursor-pointer"
+              className="flex items-center gap-1.5 text-xs bg-white text-[#163828] hover:bg-white/90 font-bold px-3 py-1.5 rounded shadow-sm transition-all active:scale-95 cursor-pointer font-sans-custom"
             >
               <RotateCw className="h-3.5 w-3.5" />
-              <span>Flip Card</span>
+              <span>Flip Card ↺</span>
             </button>
           </div>
 
-          {/* 3D Flip Card with Inline Styles for Robustness */}
+          {/* 3D Flip Card Frame */}
           <div className="w-full aspect-[3/2] select-none" style={{ perspective: '1200px' }}>
             <div
               style={{
@@ -1182,31 +1290,43 @@ export default function App() {
                   backfaceVisibility: 'hidden',
                   WebkitBackfaceVisibility: 'hidden',
                 }}
-                className="rounded-xl overflow-hidden shadow-md border-4 border-white bg-[#1a2b20] flex flex-col justify-between"
+                className="rounded-xl overflow-hidden shadow-2xl border-4 border-white bg-[#0e251a] flex flex-col justify-between"
               >
                 {cardData.frontImageUrl ? (
                   <img
                     src={cardData.frontImageUrl}
                     alt={cardData.frontImageAlt || `Scenic artwork of ${activePlaceName}`}
+                    referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
                 ) : (
-                  <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-[#273d2f] to-[#142319] text-[#c0d4c8]">
-                    <ImageIcon className="h-10 w-10 mb-2 opacity-50" />
-                    <p className="font-serif text-base font-medium">Front Scenic Illustration</p>
-                    <p className="text-xs max-w-xs mt-1 text-[#8fa899]">
-                      Will generate once the concept is agreed with Postie, or click "Generate front image".
+                  <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-blueprint-grid-dense text-white/70">
+                    <div className="w-16 h-16 rounded-full border border-white/30 flex items-center justify-center mb-3">
+                      <ImageIcon className="h-7 w-7 text-white/60" />
+                    </div>
+                    <p className="font-bold text-base text-white">Scenic Nature Illustration</p>
+                    <p className="text-xs max-w-xs mt-1 text-white/60 font-mono-custom">
+                      Will render upon concept agreement or by clicking "Generate front ↘".
                     </p>
                   </div>
                 )}
 
-                {/* Overlaid Lettering rendered in App */}
-                <div className="absolute inset-x-0 bottom-0 p-4 bg-gradient-to-t from-black/85 via-black/45 to-transparent text-white">
-                  <p className="text-[10px] tracking-widest uppercase font-semibold text-[#dfd3c0]">
-                    Postcards from the Wild
+                {generatingFront && (
+                  <div className="absolute inset-0 z-20 bg-[#0e251a]/80 backdrop-blur-xs flex flex-col items-center justify-center gap-2 text-white">
+                    <RefreshCw className="h-6 w-6 animate-spin text-white" />
+                    <span className="text-xs font-mono-custom tracking-wider uppercase">
+                      Illustrating vintage poster...
+                    </span>
+                  </div>
+                )}
+
+                {/* Overlaid Typography Banner */}
+                <div className="absolute inset-x-0 bottom-0 p-5 bg-gradient-to-t from-[#10291d] via-[#10291d]/80 to-transparent text-white border-t border-white/10">
+                  <p className="text-[10px] tracking-widest uppercase font-mono-custom text-white/70">
+                    POSTCARDS FROM THE WILD — DISPATCH
                   </p>
-                  <h2 className="font-serif text-2xl md:text-3xl font-extrabold tracking-wide drop-shadow-md text-[#fbf7f0]">
-                    Greetings from {cardData.place || activePlaceName}
+                  <h2 className="text-2xl md:text-3xl font-extrabold tracking-tight drop-shadow-md text-white">
+                    Greetings from {cardData.place || activePlaceName} ↘
                   </h2>
                 </div>
               </div>
@@ -1220,38 +1340,40 @@ export default function App() {
                   WebkitBackfaceVisibility: 'hidden',
                   transform: 'rotateY(180deg)',
                 }}
-                className="rounded-xl shadow-md border-4 border-white bg-[#fcf8f0] p-4 md:p-6 flex flex-col justify-between overflow-hidden"
+                className="rounded-xl shadow-2xl border-4 border-white bg-[#faf8f4] text-[#1e2a22] p-5 md:p-6 flex flex-col justify-between overflow-hidden"
               >
-                {/* Stamp & Circular Postmark Top Section */}
+                {/* Header Section: Recipient + Stamp & Postmark */}
                 <div className="flex justify-between items-start">
-                  {/* Recipient Line (No street address) */}
-                  <div className="text-xs font-semibold text-[#735e47] border-b border-[#dfd3c0] pb-1 w-1/2">
-                    To: <span className="text-[#2c241d] font-bold">{cardData.recipientName || '_________________'}</span>
-                    <span className="block text-[10px] text-[#a18a73] font-normal italic">
-                      Digital dispatch only (no street address collected)
+                  
+                  {/* Recipient Line */}
+                  <div className="text-xs font-semibold text-[#163828] border-b border-[#d8cfbf] pb-1.5 w-1/2 font-sans-custom">
+                    To: <span className="font-extrabold text-sm text-[#0e251a]">{cardData.recipientName || '_________________'}</span>
+                    <span className="block text-[10px] text-[#786c5c] font-normal italic font-mono-custom mt-0.5">
+                      Digital wild dispatch (no physical address)
                     </span>
                   </div>
 
-                  {/* Stamp & Circular Postmark Cluster */}
+                  {/* Stamp & Postmark Cluster */}
                   <div className="relative flex items-center justify-end">
-                    {/* Circular Postmark (App SVG/CSS Overlay) */}
-                    <div className="absolute -left-12 -top-2 w-20 h-20 rounded-full border-2 border-dashed border-[#554433]/70 flex flex-col items-center justify-center rotate-[-12deg] pointer-events-none z-10 text-[#554433]">
-                      <span className="text-[7px] font-black uppercase tracking-widest text-center px-1">
+                    
+                    {/* Circular Postmark */}
+                    <div className="absolute -left-12 -top-2 w-20 h-20 rounded-full border-2 border-dashed border-[#163828]/70 flex flex-col items-center justify-center rotate-[-12deg] pointer-events-none z-10 text-[#163828]">
+                      <span className="text-[7px] font-black uppercase tracking-widest text-center px-1 font-mono-custom">
                         {cardData.place || activePlaceName}
                       </span>
-                      <span className="text-[8px] font-mono font-bold my-0.5">{cardData.date}</span>
-                      <span className="text-[6px] tracking-widest">WILD DISPATCH</span>
+                      <span className="text-[8px] font-mono-custom font-bold my-0.5">{cardData.date}</span>
+                      <span className="text-[6px] tracking-widest font-mono-custom">WILD DISPATCH</span>
                     </div>
 
-                    {/* Stamp with Perforated Edge Simulation */}
+                    {/* Stamp with Perforated Simulation */}
                     <div
-                      className={`p-1 bg-white shadow-2xs border border-dashed border-gray-400 ${
+                      className={`p-1 bg-white shadow-md border border-dashed border-gray-400 ${
                         stampOrientation === 'portrait' ? 'w-22 h-28' : 'w-28 h-22'
                       } flex flex-col relative`}
                     >
                       <div
                         className={`flex-1 ${
-                          PALETTE_CONFIGS[stampPalette]?.bg || 'bg-[#2d4a3e]'
+                          PALETTE_CONFIGS[stampPalette]?.bg || 'bg-[#1d4332]'
                         } ${
                           PALETTE_CONFIGS[stampPalette]?.text || 'text-white'
                         } p-1 flex flex-col justify-between rounded-xs overflow-hidden relative`}
@@ -1261,35 +1383,43 @@ export default function App() {
                           <img
                             src={cardData.stampImageUrl}
                             alt="Decorative commemorative stamp artwork"
-                            className="absolute inset-0 w-full h-full object-cover mix-blend-luminosity opacity-90"
+                            referrerPolicy="no-referrer"
+                            className="absolute inset-0 w-full h-full object-cover"
                           />
                         ) : null}
 
+                        {generatingStamp && (
+                          <div className="absolute inset-0 z-20 bg-black/55 flex items-center justify-center">
+                            <RefreshCw className="h-4 w-4 animate-spin text-white" />
+                          </div>
+                        )}
+
                         {/* App-Rendered Stamp Typography */}
-                        <div className="relative z-10 flex justify-between items-start text-[8px] font-bold tracking-widest drop-shadow-xs">
+                        <div className="relative z-10 flex justify-between items-start text-[8px] font-bold tracking-widest font-mono-custom bg-black/35 px-1 py-0.5 rounded-xs text-white">
                           <span>USA</span>
-                          <span className="text-[6px] opacity-80">COMMEMORATIVE</span>
+                          <span className="text-[5.5px] opacity-90">COMMEMORATIVE</span>
                         </div>
 
                         {!cardData.stampImageUrl && (
-                          <p className="relative z-10 text-[7px] italic text-center leading-tight line-clamp-2 px-0.5">
-                            {customStampScene || cardData.stampPrompt || 'Engraved wilderness scene'}
+                          <p className="relative z-10 text-[7px] italic text-center leading-tight line-clamp-2 px-0.5 font-mono-custom">
+                            {customStampScene || cardData.stampPrompt || 'Wilderness scene'}
                           </p>
                         )}
 
-                        <div className="relative z-10 text-center text-[7px] font-semibold uppercase tracking-wider border-t border-white/20 pt-0.5 drop-shadow-xs">
+                        <div className="relative z-10 text-center text-[7px] font-semibold uppercase tracking-wider bg-black/40 px-1 py-0.5 rounded-xs text-white truncate font-mono-custom">
                           {cardData.place || activePlaceName}
                         </div>
                       </div>
 
-                      <span className="text-[5px] text-[#8c745c] text-center mt-0.5 block truncate">
+                      <span className="text-[5px] text-[#6d6152] text-center mt-0.5 block truncate font-mono-custom">
                         Decorative stamp • Digital
                       </span>
                     </div>
+
                   </div>
                 </div>
 
-                {/* Postcard Message: Editable directly on back */}
+                {/* Postcard Message: Hand-lettered directly editable */}
                 <div className="my-auto py-2">
                   <textarea
                     value={cardData.message}
@@ -1299,14 +1429,14 @@ export default function App() {
                     }}
                     placeholder="Your message will appear here once drafted with Postie..."
                     rows={5}
-                    className="w-full bg-transparent resize-none border-none focus:outline-none focus:ring-1 focus:ring-[#ded2c1] font-serif text-xs md:text-sm text-[#382b20] leading-relaxed p-1 rounded placeholder:italic placeholder:text-[#ab9a87]"
+                    className="w-full bg-transparent resize-none border-none focus:outline-none focus:ring-1 focus:ring-[#d8cfbf] font-handwriting text-lg md:text-xl text-[#1a1815] leading-snug p-1 rounded placeholder:italic placeholder:text-[#a09484]"
                   />
                 </div>
 
                 {/* Footer Bar */}
-                <div className="border-t border-[#ebdcc8] pt-2 flex items-center justify-between text-[10px] text-[#8c745c]">
-                  <span>Postmarked at {cardData.place || activePlaceName}</span>
-                  <span className="font-mono text-[9px]">Words: {wordCount} (40–90 expected)</span>
+                <div className="border-t border-[#d8cfbf] pt-2 flex items-center justify-between text-[10px] text-[#786c5c] font-mono-custom">
+                  <span>POSTMARKED AT // {cardData.place || activePlaceName}</span>
+                  <span>WORDS: {wordCount} (40–90)</span>
                 </div>
               </div>
             </div>
@@ -1315,21 +1445,22 @@ export default function App() {
       </main>
 
       {/* =========================================================================
-          MODAL 1: SYSTEM DIAGRAM (Step 4 & Repair 2)
+          MODAL 1: SYSTEM DIAGRAM (Palantir Blueprint Wireframe Style)
          ========================================================================= */}
       {showDiagramModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 md:p-6 animate-fade-in">
-          <div className="bg-[#fcf9f2] rounded-2xl max-w-4xl w-full max-h-[92vh] overflow-y-auto border border-[#ded2c1] shadow-2xl flex flex-col">
-            <div className="p-4 border-b border-[#ded2c1] flex items-center justify-between sticky top-0 bg-[#fbf7f0] z-10">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-3 md:p-6 animate-fade-in">
+          <div className="bg-[#122e20] rounded-2xl max-w-4xl w-full max-h-[92vh] overflow-y-auto border border-white/25 shadow-2xl flex flex-col text-white">
+            
+            <div className="p-4 border-b border-white/15 bg-[#0e251a] flex items-center justify-between sticky top-0 z-10">
               <div className="flex items-center gap-2">
-                <Info className="h-5 w-5 text-[#4a6b53]" />
-                <h3 className="font-serif text-lg font-bold text-[#2d4a3e]">
-                  How Postie works: System Diagram
+                <Info className="h-5 w-5 text-white" />
+                <h3 className="font-sans-custom text-lg font-bold text-white">
+                  How Postie works: System Architecture ↘
                 </h3>
               </div>
               <button
                 onClick={() => setShowDiagramModal(false)}
-                className="p-1 rounded-md hover:bg-[#ebdcc8] text-[#5c4a38] cursor-pointer"
+                className="p-1 rounded-md hover:bg-white/10 text-white cursor-pointer"
                 aria-label="Close system diagram modal"
               >
                 <X className="h-5 w-5" />
@@ -1337,20 +1468,20 @@ export default function App() {
             </div>
 
             <div className="p-4 md:p-6 space-y-4">
-              <div className="w-full bg-white rounded-xl border border-[#ded2c1] p-3 overflow-x-auto">
+              <div className="w-full bg-[#0c2016] rounded-xl border border-white/20 p-4 overflow-x-auto">
                 <svg
                   viewBox="0 0 960 580"
-                  className="w-full min-w-[800px] h-auto font-sans"
+                  className="w-full min-w-[800px] h-auto font-mono-custom"
                   xmlns="http://www.w3.org/2000/svg"
                 >
-                  <pattern id="diag-grid" width="20" height="20" patternUnits="userSpaceOnUse">
-                    <circle cx="2" cy="2" r="1" fill="#e5ded2" />
+                  <pattern id="modal-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+                    <circle cx="2" cy="2" r="1" fill="rgba(255,255,255,0.12)" />
                   </pattern>
-                  <rect width="960" height="580" fill="url(#diag-grid)" rx="10" />
+                  <rect width="960" height="580" fill="url(#modal-grid)" rx="8" />
 
                   <defs>
                     <marker
-                      id="arr-main"
+                      id="wire-arrow"
                       viewBox="0 0 10 10"
                       refX="6"
                       refY="5"
@@ -1358,10 +1489,10 @@ export default function App() {
                       markerHeight="6"
                       orient="auto-start-reverse"
                     >
-                      <path d="M 0 1 L 8 5 L 0 9 z" fill="#4a6b53" />
+                      <path d="M 0 1 L 8 5 L 0 9 z" fill="#ffffff" />
                     </marker>
                     <marker
-                      id="arr-feedback"
+                      id="wire-feedback"
                       viewBox="0 0 10 10"
                       refX="6"
                       refY="5"
@@ -1369,181 +1500,173 @@ export default function App() {
                       markerHeight="6"
                       orient="auto-start-reverse"
                     >
-                      <path d="M 0 1 L 8 5 L 0 9 z" fill="#b3643b" />
+                      <path d="M 0 1 L 8 5 L 0 9 z" fill="#8ed8b5" />
                     </marker>
                   </defs>
 
-                  {/* 1. User and Chat Interface */}
-                  <rect x="30" y="40" width="160" height="90" rx="8" fill="#eef5ee" stroke="#4a6b53" strokeWidth="2" />
-                  <text x="110" y="70" textAnchor="middle" fontWeight="bold" fontSize="13" fill="#2d4a3e">
-                    1. User &amp; Chat Interface
+                  {/* 1. User & Chat */}
+                  <rect x="30" y="40" width="160" height="90" rx="6" fill="#183d2c" stroke="#ffffff" strokeWidth="1.5" />
+                  <text x="110" y="70" textAnchor="middle" fontWeight="bold" fontSize="12" fill="#ffffff">
+                    01. User &amp; Chat
                   </text>
-                  <text x="110" y="92" textAnchor="middle" fontSize="10" fill="#556655">
-                    Inputs: place, tone,
+                  <text x="110" y="90" textAnchor="middle" fontSize="9" fill="#a1c2b0">
+                    Place, tone, recipient,
                   </text>
-                  <text x="110" y="106" textAnchor="middle" fontSize="10" fill="#556655">
-                    recipient, real memory
-                  </text>
-
-                  {/* Arrow: User -> State */}
-                  <path d="M 190 85 L 255 85" stroke="#4a6b53" strokeWidth="2" markerEnd="url(#arr-main)" />
-                  <text x="222" y="77" textAnchor="middle" fontSize="8" fill="#4a6b53" fontWeight="600">
-                    user message
+                  <text x="110" y="104" textAnchor="middle" fontSize="9" fill="#a1c2b0">
+                    real memory details
                   </text>
 
-                  {/* 2. App Logic and State */}
-                  <rect x="255" y="40" width="170" height="110" rx="8" fill="#fff7eb" stroke="#c48a3f" strokeWidth="2" />
-                  <text x="340" y="65" textAnchor="middle" fontWeight="bold" fontSize="12" fill="#7a5418">
-                    2. App Logic &amp; State
+                  <path d="M 190 85 L 255 85" stroke="#ffffff" strokeWidth="1.5" markerEnd="url(#wire-arrow)" />
+                  <text x="222" y="77" textAnchor="middle" fontSize="8" fill="#ffffff" fontWeight="600">
+                    inputs
                   </text>
-                  <text x="340" y="85" textAnchor="middle" fontSize="9" fill="#7a5418">
+
+                  {/* 2. App State */}
+                  <rect x="255" y="40" width="170" height="110" rx="6" fill="#183d2c" stroke="#ffffff" strokeWidth="1.5" />
+                  <text x="340" y="65" textAnchor="middle" fontWeight="bold" fontSize="12" fill="#ffffff">
+                    02. App State Logic
+                  </text>
+                  <text x="340" y="85" textAnchor="middle" fontSize="8" fill="#a1c2b0">
                     • Active place &amp; tone
                   </text>
-                  <text x="340" y="100" textAnchor="middle" fontSize="9" fill="#7a5418">
-                    • Message conversation history
+                  <text x="340" y="100" textAnchor="middle" fontSize="8" fill="#a1c2b0">
+                    • Message history
                   </text>
-                  <text x="340" y="115" textAnchor="middle" fontSize="9" fill="#7a5418">
+                  <text x="340" y="115" textAnchor="middle" fontSize="8" fill="#a1c2b0">
                     • "What Postie understood"
                   </text>
-                  <text x="340" y="130" textAnchor="middle" fontSize="9" fill="#7a5418">
+                  <text x="340" y="130" textAnchor="middle" fontSize="8" fill="#a1c2b0">
                     • Stamp orientation &amp; palette
                   </text>
 
-                  {/* Role Card System Instructions Box */}
-                  <rect x="500" y="20" width="200" height="60" rx="8" fill="#f4ece1" stroke="#8c6843" strokeWidth="2" strokeDasharray="4 2" />
-                  <text x="600" y="44" textAnchor="middle" fontWeight="bold" fontSize="11" fill="#543b22">
-                    System Instructions
+                  {/* System Instruction: ROLE CARD */}
+                  <rect x="500" y="20" width="200" height="60" rx="6" fill="#0e251a" stroke="#ffffff" strokeWidth="1.5" strokeDasharray="3 3" />
+                  <text x="600" y="44" textAnchor="middle" fontWeight="bold" fontSize="10" fill="#a1c2b0">
+                    SYSTEM INSTRUCTIONS
                   </text>
-                  <text x="600" y="62" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#2d4a3e">
-                    ROLE CARD (Unchanging)
-                  </text>
-
-                  {/* Arrow: Role Card -> Agent */}
-                  <path d="M 600 80 L 600 110" stroke="#8c6843" strokeWidth="2" markerEnd="url(#arr-main)" />
-
-                  {/* Arrow: App State -> Agent */}
-                  <path d="M 425 95 L 500 145" stroke="#4a6b53" strokeWidth="2" markerEnd="url(#arr-main)" />
-                  <text x="450" y="130" textAnchor="middle" fontSize="8" fill="#4a6b53">
-                    context + history
+                  <text x="600" y="62" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#ffffff">
+                    ROLE CARD (Constant)
                   </text>
 
-                  {/* 3. Postie Agent (Gemini Text Model) */}
-                  <rect x="500" y="115" width="200" height="100" rx="8" fill="#e8f0fe" stroke="#2b5cb8" strokeWidth="2" />
-                  <text x="600" y="138" textAnchor="middle" fontWeight="bold" fontSize="12" fill="#1b3d80">
-                    3. Postie Agent
-                  </text>
-                  <text x="600" y="156" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#1b3d80">
-                    Gemini Text Model
-                  </text>
-                  <text x="600" y="174" textAnchor="middle" fontSize="9" fill="#395999">
-                    Enforces voice, brevity, &amp; bounds
-                  </text>
-                  <text x="600" y="190" textAnchor="middle" fontSize="9" fill="#20458a" fontWeight="600">
-                    Structured JSON Response Schema
+                  <path d="M 600 80 L 600 110" stroke="#ffffff" strokeWidth="1.5" markerEnd="url(#wire-arrow)" />
+
+                  <path d="M 425 95 L 500 145" stroke="#ffffff" strokeWidth="1.5" markerEnd="url(#wire-arrow)" />
+                  <text x="450" y="130" textAnchor="middle" fontSize="8" fill="#ffffff">
+                    context
                   </text>
 
-                  {/* 4. Structured Agent Outputs */}
-                  <rect x="500" y="255" width="200" height="105" rx="8" fill="#ffffff" stroke="#334155" strokeWidth="2" />
-                  <text x="600" y="276" textAnchor="middle" fontWeight="bold" fontSize="11" fill="#1e293b">
-                    4. Agent Outputs (JSON)
+                  {/* 3. Postie Agent */}
+                  <rect x="500" y="115" width="200" height="100" rx="6" fill="#183d2c" stroke="#ffffff" strokeWidth="2" />
+                  <text x="600" y="138" textAnchor="middle" fontWeight="bold" fontSize="12" fill="#ffffff">
+                    03. Postie Agent
                   </text>
-                  <text x="600" y="294" textAnchor="middle" fontSize="9" fill="#475569">
+                  <text x="600" y="156" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#8ed8b5">
+                    Gemini 3.8 / Flash
+                  </text>
+                  <text x="600" y="174" textAnchor="middle" fontSize="8" fill="#a1c2b0">
+                    Enforces voice, brevity, bounds
+                  </text>
+                  <text x="600" y="190" textAnchor="middle" fontSize="8" fill="#ffffff" fontWeight="600">
+                    Structured JSON Schema Output
+                  </text>
+
+                  {/* 4. Structured Output */}
+                  <rect x="500" y="255" width="200" height="105" rx="6" fill="#0e251a" stroke="#ffffff" strokeWidth="1.5" />
+                  <text x="600" y="276" textAnchor="middle" fontWeight="bold" fontSize="11" fill="#ffffff">
+                    04. Agent Outputs (JSON)
+                  </text>
+                  <text x="600" y="294" textAnchor="middle" fontSize="8" fill="#a1c2b0">
                     • reply (chat conversation)
                   </text>
-                  <text x="600" y="309" textAnchor="middle" fontSize="9" fill="#475569">
+                  <text x="600" y="309" textAnchor="middle" fontSize="8" fill="#a1c2b0">
                     • draft (message, prompts, names)
                   </text>
-                  <text x="600" y="324" textAnchor="middle" fontSize="9" fill="#475569">
-                    • sensitive (boolean privacy flag)
+                  <text x="600" y="324" textAnchor="middle" fontSize="8" fill="#a1c2b0">
+                    • sensitive (privacy flag)
                   </text>
-                  <text x="600" y="339" textAnchor="middle" fontSize="9" fill="#475569">
+                  <text x="600" y="339" textAnchor="middle" fontSize="8" fill="#a1c2b0">
                     • readyToGenerate (boolean)
                   </text>
 
-                  {/* Arrow: Agent -> Output */}
-                  <path d="M 600 215 L 600 255" stroke="#2b5cb8" strokeWidth="2" markerEnd="url(#arr-main)" />
+                  <path d="M 600 215 L 600 255" stroke="#ffffff" strokeWidth="1.5" markerEnd="url(#wire-arrow)" />
 
-                  {/* 5. Gemini Image-Generation Model */}
-                  <rect x="760" y="255" width="170" height="105" rx="8" fill="#fdf2f8" stroke="#be185d" strokeWidth="2" />
-                  <text x="845" y="278" textAnchor="middle" fontWeight="bold" fontSize="11" fill="#9d174d">
-                    5. Image Generator
+                  {/* 5. Image Generator */}
+                  <rect x="760" y="255" width="170" height="105" rx="6" fill="#183d2c" stroke="#ffffff" strokeWidth="1.5" />
+                  <text x="845" y="278" textAnchor="middle" fontWeight="bold" fontSize="11" fill="#ffffff">
+                    05. Image Generator
                   </text>
-                  <text x="845" y="296" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#9d174d">
-                    Gemini Image Model
+                  <text x="845" y="296" textAnchor="middle" fontSize="9" fontWeight="bold" fill="#8ed8b5">
+                    Imagen 3 / Gemini Image
                   </text>
-                  <text x="845" y="315" textAnchor="middle" fontSize="9" fill="#be185d">
+                  <text x="845" y="315" textAnchor="middle" fontSize="8" fill="#a1c2b0">
                     • Front: scenic poster art
                   </text>
-                  <text x="845" y="330" textAnchor="middle" fontSize="9" fill="#be185d">
+                  <text x="845" y="330" textAnchor="middle" fontSize="8" fill="#a1c2b0">
                     • Stamp: pure nature engraving
                   </text>
 
-                  {/* Arrow: Prompts -> Image Generator */}
-                  <path d="M 700 305 L 760 305" stroke="#be185d" strokeWidth="2" markerEnd="url(#arr-main)" />
-                  <text x="730" y="297" textAnchor="middle" fontSize="8" fill="#be185d">
+                  <path d="M 700 305 L 760 305" stroke="#ffffff" strokeWidth="1.5" markerEnd="url(#wire-arrow)" />
+                  <text x="730" y="297" textAnchor="middle" fontSize="8" fill="#ffffff">
                     prompts
                   </text>
 
-                  {/* 6. Postcard Composer & Overlays */}
-                  <rect x="500" y="405" width="200" height="110" rx="8" fill="#f5f0e6" stroke="#5c4428" strokeWidth="2" />
-                  <text x="600" y="428" textAnchor="middle" fontWeight="bold" fontSize="12" fill="#3b2b18">
-                    6. Postcard Composer
+                  {/* 6. Postcard Composer */}
+                  <rect x="500" y="405" width="200" height="110" rx="6" fill="#183d2c" stroke="#ffffff" strokeWidth="1.5" />
+                  <text x="600" y="428" textAnchor="middle" fontWeight="bold" fontSize="12" fill="#ffffff">
+                    06. Postcard Composer
                   </text>
-                  <text x="600" y="446" textAnchor="middle" fontSize="9" fill="#5c4428">
+                  <text x="600" y="446" textAnchor="middle" fontSize="8" fill="#a1c2b0">
                     • Overlays "Greetings from [Place]"
                   </text>
-                  <text x="600" y="461" textAnchor="middle" fontSize="9" fill="#5c4428">
+                  <text x="600" y="461" textAnchor="middle" fontSize="8" fill="#a1c2b0">
                     • Overlays "USA" + Place on stamp
                   </text>
-                  <text x="600" y="476" textAnchor="middle" fontSize="9" fill="#5c4428">
+                  <text x="600" y="476" textAnchor="middle" fontSize="8" fill="#a1c2b0">
                     • Overlays circular date postmark
                   </text>
-                  <text x="600" y="491" textAnchor="middle" fontSize="9" fill="#5c4428">
-                    • Perforated edge stamp simulation
+                  <text x="600" y="491" textAnchor="middle" fontSize="8" fill="#a1c2b0">
+                    • Perforated edge simulation
                   </text>
 
-                  {/* Arrow: Text -> Composer */}
-                  <path d="M 600 360 L 600 405" stroke="#334155" strokeWidth="2" markerEnd="url(#arr-main)" />
-                  {/* Arrow: Images -> Composer */}
-                  <path d="M 845 360 L 845 460 L 700 460" stroke="#be185d" strokeWidth="2" markerEnd="url(#arr-main)" />
+                  <path d="M 600 360 L 600 405" stroke="#ffffff" strokeWidth="1.5" markerEnd="url(#wire-arrow)" />
+                  <path d="M 845 360 L 845 460 L 700 460" stroke="#ffffff" strokeWidth="1.5" markerEnd="url(#wire-arrow)" />
 
                   {/* 7. Preview & Real Export */}
-                  <rect x="180" y="405" width="190" height="110" rx="8" fill="#eaf6ed" stroke="#236e37" strokeWidth="2" />
-                  <text x="275" y="430" textAnchor="middle" fontWeight="bold" fontSize="12" fill="#1b522a">
-                    7. Preview &amp; Export
+                  <rect x="180" y="405" width="190" height="110" rx="6" fill="#183d2c" stroke="#ffffff" strokeWidth="1.5" />
+                  <text x="275" y="430" textAnchor="middle" fontWeight="bold" fontSize="12" fill="#ffffff">
+                    07. Preview &amp; Export
                   </text>
-                  <text x="275" y="448" textAnchor="middle" fontSize="9" fill="#236e37">
-                    • 3D flip card preview (Front/Back)
+                  <text x="275" y="448" textAnchor="middle" fontSize="8" fill="#a1c2b0">
+                    • 3D flip card preview
                   </text>
-                  <text x="275" y="463" textAnchor="middle" fontSize="9" fill="#236e37">
+                  <text x="275" y="463" textAnchor="middle" fontSize="8" fill="#a1c2b0">
                     • Direct back text inline editing
                   </text>
-                  <text x="275" y="478" textAnchor="middle" fontSize="9" fill="#236e37">
+                  <text x="275" y="478" textAnchor="middle" fontSize="8" fill="#a1c2b0">
                     • HTML5 1200x800 Canvas export
                   </text>
-                  <text x="275" y="493" textAnchor="middle" fontSize="9" fill="#236e37">
+                  <text x="275" y="493" textAnchor="middle" fontSize="8" fill="#a1c2b0">
                     • PNG file, PDF print, Clipboard
                   </text>
 
-                  {/* Arrow: Composer -> Preview */}
-                  <path d="M 500 460 L 370 460" stroke="#236e37" strokeWidth="2" markerEnd="url(#arr-main)" />
+                  <path d="M 500 460 L 370 460" stroke="#ffffff" strokeWidth="1.5" markerEnd="url(#wire-arrow)" />
 
                   {/* 8. Feedback Loop */}
                   <path
                     d="M 275 405 L 275 220 L 500 180"
                     fill="none"
-                    stroke="#b3643b"
-                    strokeWidth="2"
-                    strokeDasharray="5 3"
-                    markerEnd="url(#arr-feedback)"
+                    stroke="#8ed8b5"
+                    strokeWidth="1.5"
+                    strokeDasharray="4 4"
+                    markerEnd="url(#wire-feedback)"
                   />
-                  <text x="360" y="215" textAnchor="middle" fontSize="9" fill="#b3643b" fontWeight="bold">
-                    8. Feedback Loop (Revisions &amp; User Edits)
+                  <text x="360" y="215" textAnchor="middle" fontSize="8" fill="#8ed8b5" fontWeight="bold">
+                    08. Interactive Feedback Loop (Edits &amp; Revisions)
                   </text>
                 </svg>
               </div>
 
-              <p className="text-xs text-[#5c4a38] italic text-center">
+              <p className="text-xs text-white/70 italic text-center font-mono-custom">
                 User input and application state are governed strictly by the Role Card system instructions, orchestrating the Gemini text and image models to compose, preview, and refine a two-sided digital wilderness postcard through an interactive feedback loop.
               </p>
             </div>
@@ -1552,19 +1675,20 @@ export default function App() {
       )}
 
       {/* =========================================================================
-          MODAL 2: REVIEW BEFORE YOU SHARE & DYNAMIC PRIVACY CHECK (Mod 3)
+          MODAL 2: REVIEW BEFORE YOU SHARE & DYNAMIC PRIVACY CHECK
          ========================================================================= */}
       {showReviewModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
-          <div className="bg-[#fcf9f2] rounded-2xl max-w-lg w-full border border-[#ded2c1] shadow-2xl overflow-hidden">
-            <div className="p-4 border-b border-[#ded2c1] bg-[#fbf7f0] flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-[#122e20] rounded-2xl max-w-lg w-full border border-white/25 shadow-2xl overflow-hidden text-white font-sans-custom">
+            
+            <div className="p-4 border-b border-white/15 bg-[#0e251a] flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <CheckCircle className="h-5 w-5 text-[#4a6b53]" />
-                <h3 className="font-serif text-lg font-bold text-[#2d4a3e]">Review Before You Share</h3>
+                <CheckCircle className="h-5 w-5 text-white" />
+                <h3 className="font-bold text-lg text-white">Review Before You Share ↘</h3>
               </div>
               <button
                 onClick={() => setShowReviewModal(false)}
-                className="p-1 hover:bg-[#ebdcc8] rounded text-[#5c4a38] cursor-pointer"
+                className="p-1 hover:bg-white/10 rounded text-white cursor-pointer"
                 aria-label="Close review modal"
               >
                 <X className="h-5 w-5" />
@@ -1572,19 +1696,20 @@ export default function App() {
             </div>
 
             <div className="p-5 space-y-4">
-              {/* Dynamic Sensitive Topic Notice (Triggered by agent's sensitive: true) */}
+              
+              {/* Dynamic Sensitive Notice */}
               {cardData.isSensitive && (
-                <div className="p-3.5 bg-[#fef2f2] border border-[#fecaca] rounded-xl flex items-start gap-2.5">
-                  <AlertTriangle className="h-5 w-5 text-[#b91c1c] shrink-0 mt-0.5" />
-                  <div className="text-xs text-[#7f1d1d] space-y-1.5">
+                <div className="p-3.5 bg-red-950/80 border border-red-500 rounded-lg flex items-start gap-2.5">
+                  <AlertTriangle className="h-5 w-5 text-red-400 shrink-0 mt-0.5" />
+                  <div className="text-xs text-red-200 space-y-1.5 font-mono-custom">
                     <p className="font-bold">Gentle Privacy Notice (Role Card Safeguard)</p>
                     <p>
                       Digital postcards can be forwarded, screenshotted, or seen by others. Because your message touches a sensitive personal matter, would you like to keep it as written, or make a shorter, safer note?
                     </p>
-                    <div className="flex gap-2 pt-1">
+                    <div className="flex gap-2 pt-1 font-sans-custom">
                       <button
                         onClick={() => setCardData((c) => ({ ...c, isSensitive: false }))}
-                        className="px-2.5 py-1 bg-white border border-[#fca5a5] font-semibold rounded text-[11px] hover:bg-[#fff5f5] cursor-pointer"
+                        className="px-2.5 py-1 bg-white text-[#163828] font-bold rounded text-[11px] cursor-pointer"
                       >
                         Keep as written
                       </button>
@@ -1595,118 +1720,114 @@ export default function App() {
                           );
                           setCardData((c) => ({ ...c, isSensitive: false }));
                         }}
-                        className="px-2.5 py-1 bg-[#b91c1c] hover:bg-[#991b1b] text-white font-semibold rounded text-[11px] cursor-pointer"
+                        className="px-2.5 py-1 bg-red-600 hover:bg-red-500 text-white font-bold rounded text-[11px] cursor-pointer"
                       >
-                        Make a shorter, safer version
+                        Make shorter, safer version
                       </button>
                     </div>
                   </div>
                 </div>
               )}
 
-              {/* Dynamic Checklist (Real verification, not always green) */}
-              <div className="space-y-2.5 text-xs">
+              {/* Dynamic Pre-flight Checklist */}
+              <div className="space-y-2.5 text-xs font-mono-custom">
                 {/* 1. Recipient check */}
                 <div className="flex items-start gap-2">
                   {isRecipientMatching ? (
-                    <CheckCircle className="h-4 w-4 text-[#4a6b53] shrink-0 mt-0.5" />
+                    <CheckCircle className="h-4 w-4 text-white shrink-0 mt-0.5" />
                   ) : (
-                    <XCircle className="h-4 w-4 text-[#b91c1c] shrink-0 mt-0.5" />
+                    <XCircle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
                   )}
                   <div>
-                    <span className="font-semibold text-[#2d4a3e]">Recipient Name Check:</span>{' '}
+                    <span className="font-bold text-white">Recipient Name:</span>{' '}
                     {isRecipientMatching ? (
-                      <span className="text-[#3b5742]">
-                        "Dear {cardData.recipientName}" matches the "To:" line.
-                      </span>
+                      <span className="text-white/80">"Dear {cardData.recipientName}" matches "To:" line.</span>
                     ) : (
-                      <span className="text-[#991b1b]">
-                        Recipient "{cardData.recipientName || 'Unspecified'}" is not greeted in the message.
-                      </span>
+                      <span className="text-red-300">"{cardData.recipientName || 'Unspecified'}" is not in greeting.</span>
                     )}
                   </div>
                 </div>
 
                 {/* 2. Facts check */}
                 <div className="flex items-start gap-2">
-                  <CheckCircle className="h-4 w-4 text-[#4a6b53] shrink-0 mt-0.5" />
+                  <CheckCircle className="h-4 w-4 text-white shrink-0 mt-0.5" />
                   <div>
-                    <span className="font-semibold text-[#2d4a3e]">User-Provided Facts:</span>{' '}
-                    <span className="text-[#5c4a38] italic">
-                      {understanding.specificDetail || '(Awaiting firsthand memory or observation)'}
+                    <span className="font-bold text-white">User-Provided Memory:</span>{' '}
+                    <span className="text-white/80 italic">
+                      {understanding.specificDetail || '(Awaiting firsthand observation)'}
                     </span>
                   </div>
                 </div>
 
-                {/* 3. Word Count Check (40 to 90 words) */}
+                {/* 3. Word Count Check */}
                 <div className="flex items-start gap-2">
                   {isWordCountValid ? (
-                    <CheckCircle className="h-4 w-4 text-[#4a6b53] shrink-0 mt-0.5" />
+                    <CheckCircle className="h-4 w-4 text-white shrink-0 mt-0.5" />
                   ) : (
-                    <XCircle className="h-4 w-4 text-[#b91c1c] shrink-0 mt-0.5" />
+                    <XCircle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
                   )}
                   <div>
-                    <span className="font-semibold text-[#2d4a3e]">Postcard Word Count (40–90):</span>{' '}
-                    <span className={isWordCountValid ? 'text-[#3b5742]' : 'text-[#991b1b]'}>
-                      {wordCount} words {isWordCountValid ? '(Postcard size)' : '(Outside 40–90 word range)'}
+                    <span className="font-bold text-white">Postcard Word Count (40–90):</span>{' '}
+                    <span className={isWordCountValid ? 'text-white/80' : 'text-red-300'}>
+                      {wordCount} words {isWordCountValid ? '(Standard postcard length)' : '(Outside 40–90 word range)'}
                     </span>
                   </div>
                 </div>
 
-                {/* 4. Stamp Integrity & Regulatory Check */}
+                {/* 4. Stamp Integrity Check */}
                 <div className="flex items-start gap-2">
                   {isStampFreeOfBannedElements ? (
-                    <CheckCircle className="h-4 w-4 text-[#4a6b53] shrink-0 mt-0.5" />
+                    <CheckCircle className="h-4 w-4 text-white shrink-0 mt-0.5" />
                   ) : (
-                    <XCircle className="h-4 w-4 text-[#b91c1c] shrink-0 mt-0.5" />
+                    <XCircle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
                   )}
                   <div>
-                    <span className="font-semibold text-[#2d4a3e]">Stamp Regulatory Boundary:</span>{' '}
-                    <span className={isStampFreeOfBannedElements ? 'text-[#3b5742]' : 'text-[#991b1b]'}>
+                    <span className="font-bold text-white">Stamp Regulatory Boundary:</span>{' '}
+                    <span className={isStampFreeOfBannedElements ? 'text-white/80' : 'text-red-300'}>
                       {isStampFreeOfBannedElements
-                        ? 'Decorative commemorative stamp. No price, no USPS logo, no "Forever".'
-                        : 'Contains prohibited stamp elements (price or USPS text).'}
+                        ? 'Decorative commemorative stamp. No price, no USPS, no "Forever".'
+                        : 'Contains prohibited stamp elements.'}
                     </span>
                   </div>
                 </div>
 
-                {/* 5. Place and Postmark Match */}
+                {/* 5. Place Match */}
                 <div className="flex items-start gap-2">
                   {isPlaceMatching ? (
-                    <CheckCircle className="h-4 w-4 text-[#4a6b53] shrink-0 mt-0.5" />
+                    <CheckCircle className="h-4 w-4 text-white shrink-0 mt-0.5" />
                   ) : (
-                    <XCircle className="h-4 w-4 text-[#b91c1c] shrink-0 mt-0.5" />
+                    <XCircle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
                   )}
                   <div>
-                    <span className="font-semibold text-[#2d4a3e]">Place &amp; Postmark Match:</span>{' '}
-                    <span className={isPlaceMatching ? 'text-[#3b5742]' : 'text-[#991b1b]'}>
+                    <span className="font-bold text-white">Location Synchronization:</span>{' '}
+                    <span className={isPlaceMatching ? 'text-white/80' : 'text-red-300'}>
                       {isPlaceMatching
                         ? `Postmarked for ${cardData.place || activePlaceName}`
-                        : 'Postmark place does not match active location.'}
+                        : 'Postmark place differs from active selection.'}
                     </span>
                   </div>
                 </div>
               </div>
 
               {/* Real Export Actions */}
-              <div className="pt-3 border-t border-[#ded2c1] flex flex-col sm:flex-row gap-2">
+              <div className="pt-3 border-t border-white/15 flex flex-col sm:flex-row gap-2 font-sans-custom">
                 <button
                   onClick={handleDownloadPNG}
-                  className="flex-1 flex items-center justify-center gap-1.5 bg-[#4a6b53] hover:bg-[#3b5742] text-white py-2 rounded-lg text-xs font-semibold shadow-xs cursor-pointer"
+                  className="flex-1 flex items-center justify-center gap-1.5 bg-white text-[#163828] hover:bg-white/90 py-2.5 rounded-md text-xs font-bold shadow-sm cursor-pointer"
                 >
                   <Download className="h-4 w-4" />
-                  <span>Download PNG</span>
+                  <span>Download PNG ↘</span>
                 </button>
                 <button
                   onClick={handleDownloadPDF}
-                  className="flex-1 flex items-center justify-center gap-1.5 bg-[#7a583d] hover:bg-[#63452d] text-white py-2 rounded-lg text-xs font-semibold shadow-xs cursor-pointer"
+                  className="flex-1 flex items-center justify-center gap-1.5 bg-[#183d2c] hover:bg-[#204d3a] border border-white/20 text-white py-2.5 rounded-md text-xs font-semibold cursor-pointer"
                 >
                   <Printer className="h-4 w-4" />
-                  <span>Print / PDF</span>
+                  <span>Print / PDF ↘</span>
                 </button>
                 <button
                   onClick={handleCopyShareImage}
-                  className="flex items-center justify-center gap-1.5 bg-white border border-[#cfc0aa] text-[#423120] py-2 px-3 rounded-lg text-xs font-semibold hover:bg-[#f3ede2] cursor-pointer"
+                  className="flex items-center justify-center gap-1.5 bg-[#183d2c] hover:bg-[#204d3a] border border-white/20 text-white py-2.5 px-3 rounded-md text-xs font-semibold cursor-pointer"
                 >
                   <Copy className="h-4 w-4" />
                   <span>Copy Image</span>
@@ -1716,6 +1837,16 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* FOOTER */}
+      <footer className="border-t border-white/15 bg-[#122e20]/80 px-4 lg:px-8 py-3 flex items-center justify-between text-[11px] font-mono-custom text-white/50">
+        <div>
+          <span>POSTIE // POSTCARDS FROM THE WILD ©2026</span>
+        </div>
+        <div>
+          <span>DIGITAL DISPATCH • NO POSTAGE REQUIRED</span>
+        </div>
+      </footer>
     </div>
   );
 }

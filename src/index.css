@@ -1,1 +1,63 @@
 @import "tailwindcss";
+
+@layer base {
+  *, ::before, ::after {
+    font-family: 'Helvetica Neue', Helvetica, 'Arimo', Arial, -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+  html, body {
+    font-family: 'Helvetica Neue', Helvetica, 'Arimo', Arial, -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: #163828;
+    color: #ffffff;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+.font-sans-custom {
+  font-family: 'Helvetica Neue', Helvetica, 'Arimo', Arial, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.font-helvetica {
+  font-family: 'Helvetica Neue', Helvetica, 'Arimo', Arial, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.font-mono-custom {
+  font-family: 'JetBrains Mono', 'SF Mono', Consolas, monospace;
+}
+
+.font-handwriting {
+  font-family: 'Caveat', cursive;
+}
+
+/* Green coordinate blueprint grid pattern inspired by the design */
+.bg-blueprint-grid {
+  background-color: #163828;
+  background-image: 
+    linear-gradient(to right, rgba(255, 255, 255, 0.09) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.09) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+.bg-blueprint-grid-dense {
+  background-color: #123022;
+  background-image: 
+    linear-gradient(to right, rgba(255, 255, 255, 0.07) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+/* Custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.05);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(22, 56, 40, 0.25);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(22, 56, 40, 0.45);
+}
